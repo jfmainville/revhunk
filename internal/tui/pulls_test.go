@@ -1501,7 +1501,7 @@ func TestModalTextUsesVimModes(t *testing.T) {
 
 func TestModalHintsFollowTheFocus(t *testing.T) {
 	k := defaultKeys("space")
-	for mode, want := range map[string]string{"": "esc cancel", "insert": "esc jj normal", "normal": "i insert  esc cancel"} {
+	for mode, want := range map[string]string{"": "esc cancel", "insert": "esc jj normal", "normal": "i insert  v V visual characters / lines", "visual": "d y c delete / yank / change selection"} {
 		if got := ansi.Strip(hints(k.modalHints(false, false, mode))); !strings.Contains(got, want) {
 			t.Errorf("mode %q hints %q, want %q", mode, got, want)
 		}

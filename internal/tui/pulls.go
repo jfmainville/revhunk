@@ -1211,6 +1211,8 @@ func (m Model) updateModal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch d := &m.modal; {
 	case is(key, k.ForceQuit):
 		return m, tea.Quit
+	case is(key, k.Cancel) && d.visual:
+		d.visual, d.visualLine, d.pending = false, false, ""
 	case is(key, k.Cancel) && d.expanded:
 		d.expanded = false
 	case is(key, k.Cancel) && !d.normal && (d.kind == modalActions || d.picker()):
@@ -1915,8 +1917,8 @@ func (m Model) renderModal(background string) string {
 			}
 			return " " + style.Render(fmt.Sprintf("%-*s", gutter-1, name))
 		}
-		lines = append(lines, label("title", d.onHeadline())+markdownView(d.headline, d.onHeadline() && d.mode() == "insert"), "")
-		for i, l := range strings.Split(markdownView(d.area, d.onArea() && d.mode() == "insert"), "\n") {
+		lines = append(lines, label("title", d.onHeadline())+markdownText(d.headline, d.onHeadline() && d.mode() == "insert", d.vimState, d.onHeadline()), "")
+		for i, l := range strings.Split(markdownText(d.area, d.onArea() && d.mode() == "insert", d.vimState, d.onArea()), "\n") {
 			name := ""
 			if i == 0 {
 				name = "description"
@@ -1924,7 +1926,7 @@ func (m Model) renderModal(background string) string {
 			lines = append(lines, label(name, i == 0 && d.onArea())+l)
 		}
 	} else if d.hasArea {
-		for l := range strings.SplitSeq(markdownView(d.area, d.mode() == "insert"), "\n") {
+		for l := range strings.SplitSeq(markdownText(d.area, d.mode() == "insert", d.vimState, d.onArea()), "\n") {
 			lines = append(lines, " "+l)
 		}
 	}

@@ -1,6 +1,11 @@
 package tui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+)
 
 func TestWordPosition(t *testing.T) {
 	text := []rune("alpha.beta gamma")
@@ -157,6 +162,62 @@ func TestVimWordVariantsAndLineStart(t *testing.T) {
 	m = typeText(t, m, "X")
 	if got := m.modal.area.Value(); got != "  alpha.betagamma" {
 		t.Fatalf("X should delete before the cursor, value=%q", got)
+	}
+}
+
+func TestCommentModalVisualSelection(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("hello world")
+	m = pressRun(t, m, "esc", "0", "v", "l", "l")
+	if m.modal.mode() != "visual" || !strings.Contains(screen(m), "VISUAL") {
+		t.Fatalf("v should start a visible visual selection, mode=%q", m.modal.mode())
+	}
+	selection, ok := m.modal.vimState.selection(m.modal.area)
+	if !ok {
+		t.Fatal("the visual selection should be available to the Markdown renderer")
+	}
+	plain := strings.Split(ansi.Strip(m.modal.area.View()), "\n")
+	tokens, _ := markdownLines(plain)
+	selected := selectionTokens(m.modal.area, plain, tokens, selection)
+	if got := selected[0][0].style.GetBackground(); got == nil {
+		t.Fatal("selected Markdown text should be highlighted")
+	}
+	m = pressRun(t, m, "esc")
+	if !m.modal.open || m.modal.mode() != "normal" {
+		t.Fatal("escape should clear a visual selection without closing the modal")
+	}
+	m = typeText(t, m, "0vllx")
+	if got := m.modal.area.Value(); got != "lo world" || m.modal.mode() != "normal" {
+		t.Fatalf("x should delete the selected characters, value=%q mode=%q", got, m.modal.mode())
+	}
+}
+
+func TestPRDescriptionVisualLineYankAndPaste(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = pressRun(t, m, "g", "e", "tab")
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m = pressRun(t, m, "g", "g", "V", "j")
+	if m.modal.mode() != "visual" {
+		t.Fatal("V should start linewise visual mode in the PR description")
+	}
+	m = typeText(t, m, "yp")
+	if got := m.modal.area.Value(); got != "one\ntwo\none\ntwo\nthree" {
+		t.Fatalf("y and p should duplicate the selected description lines, value=%q", got)
+	}
+}
+
+func TestCommentEditorVisualSelection(t *testing.T) {
+	m, _ := loaded(t)
+	m, _ = press(t, m, "l")
+	m, _ = press(t, m, "c")
+	m.editor.area.SetValue("comment text")
+	m = pressRun(t, m, "esc", "0", "v", "l", "d")
+	if got := m.editor.area.Value(); got != "mment text" || m.editor.mode() != "normal" {
+		t.Fatalf("visual delete should edit the comment body, value=%q mode=%q", got, m.editor.mode())
+	}
+	if !strings.Contains(screen(m), "comment ─") {
+		t.Fatal("the comment editor should remain open after a visual delete")
 	}
 }
 

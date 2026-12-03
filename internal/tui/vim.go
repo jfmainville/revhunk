@@ -22,19 +22,55 @@ type vimState struct {
 	operatorCount int
 	sequenceCount int
 	register      string
+	visual        bool
+	visualLine    bool
+	visualRow     int
+	visualCol     int
+}
+
+type vimSelection struct {
+	start    textarea.Position
+	end      textarea.Position
+	linewise bool
 }
 
 func (v vimState) mode() string {
+	if v.visual {
+		return "visual"
+	}
 	if v.normal {
 		return "normal"
 	}
 	return "insert"
 }
 
+func (v vimState) selection(a textarea.Model) (vimSelection, bool) {
+	if !v.visual {
+		return vimSelection{}, false
+	}
+	start := textarea.Position{Row: v.visualRow, Col: v.visualCol}
+	end := textarea.Position{Row: a.Line(), Col: a.Column()}
+	if end.Row < start.Row || end.Row == start.Row && end.Col < start.Col {
+		start, end = end, start
+	}
+	lines := strings.Split(a.Value(), "\n")
+	if v.visualLine {
+		start.Col = 0
+		end.Col = len([]rune(lines[end.Row]))
+	} else if end.Col < len([]rune(lines[end.Row])) {
+		end.Col++
+	}
+	return vimSelection{start: start, end: end, linewise: v.visualLine}, true
+}
+
 func (v *vimState) update(a *textarea.Model, msg tea.KeyPressMsg, k keyMap) tea.Cmd {
 	switch key := msg.String(); {
 	case v.normal:
-		v.normalKey(a, key, k)
+		if v.visual {
+			v.visualKey(a, key, k)
+		} else {
+			v.normalKey(a, key, k)
+		}
 		*a, _ = a.Update(nil)
 		return nil
 	case is(key, k.NormalMode):
@@ -372,6 +408,9 @@ func (v *vimState) normalKey(a *textarea.Model, key string, k keyMap) {
 		if k.pendingOp(seq) {
 			v.pending = seq
 		}
+	case is(key, k.Visual), is(key, k.VisualLine):
+		v.visual, v.visualLine, v.pending = true, is(key, k.VisualLine), ""
+		v.visualRow, v.visualCol = a.Line(), a.Column()
 	case is(key, k.Down), is(key, k.Up), is(key, k.CharLeft), is(key, k.CharRight):
 		for range count {
 			switch {
@@ -454,6 +493,78 @@ func (v *vimState) normalKey(a *textarea.Model, key string, k keyMap) {
 			}
 		}
 	}
+}
+
+func (v *vimState) visualKey(a *textarea.Model, key string, k keyMap) {
+	if v.readCount(key) {
+		return
+	}
+	switch {
+	case is(key, k.Visual):
+		v.visual, v.visualLine, v.pending = false, false, ""
+		return
+	case is(key, k.VisualLine):
+		v.visualLine = !v.visualLine
+		v.visualRow, v.visualCol = a.Line(), a.Column()
+		return
+	case key == "d", is(key, k.DeleteUnder):
+		v.applyVisual(a, false, false)
+		return
+	case is(key, k.Copy):
+		v.applyVisual(a, true, false)
+		return
+	case is(key, k.Comment):
+		v.applyVisual(a, false, true)
+		return
+	case is(key, k.Cancel):
+		v.visual = false
+		return
+	case is(key, k.Insert), is(key, k.Append), is(key, k.InsertStart), is(key, k.AppendEnd):
+		v.visual = false
+		v.normalKey(a, key, k)
+		return
+	case k.isPrefix(key), is(key, k.Down), is(key, k.Up), is(key, k.CharLeft), is(key, k.CharRight), is(key, k.HalfDown), is(key, k.HalfUp), is(key, k.Bottom), is(key, k.WordNext), is(key, k.WordPrev), is(key, k.WordEnd), is(key, k.BigWordNext), is(key, k.BigWordPrev), is(key, k.LineStart), is(key, k.FirstNonBlank), is(key, k.LineEnd):
+		v.normalKey(a, key, k)
+	}
+}
+
+func (v *vimState) applyVisual(a *textarea.Model, yank, change bool) {
+	selection, ok := v.selection(*a)
+	if !ok {
+		return
+	}
+	from, to := selectionOffsets(a.Value(), selection)
+	text := []rune(a.Value())
+	v.register = string(text[from:to])
+	if !yank {
+		text = slices.Concat(text[:from], text[to:])
+		a.SetValue(string(text))
+		placeTextOffset(a, text, from)
+	}
+	v.visual, v.visualLine, v.pending = false, false, ""
+	v.count, v.operatorCount, v.sequenceCount = 0, 0, 0
+	v.normal = !change
+}
+
+func selectionOffsets(value string, selection vimSelection) (int, int) {
+	lines := strings.Split(value, "\n")
+	offset := func(pos textarea.Position) int {
+		n := pos.Col
+		for row := 0; row < pos.Row; row++ {
+			n += len([]rune(lines[row])) + 1
+		}
+		return n
+	}
+	from, to := offset(selection.start), offset(selection.end)
+	if selection.linewise && selection.end.Row < len(lines)-1 {
+		to++
+	}
+	return from, to
+}
+
+func placeTextOffset(a *textarea.Model, text []rune, offset int) {
+	lines := strings.Split(string(text[:offset]), "\n")
+	placeCursor(a, len(lines)-1, len([]rune(lines[len(lines)-1])))
 }
 
 func fieldMoveWord(f *textinput.Model, key string, k keyMap) {
@@ -628,7 +739,71 @@ func markdownLines(plain []string) ([][]token, []string) {
 	return e.tokens, e.rendered
 }
 
-func markdownView(a textarea.Model, insert bool) string {
+func markdownText(a textarea.Model, insert bool, state vimState, active bool) string {
+	if active {
+		if selection, ok := state.selection(a); ok {
+			return markdownView(a, insert, selection)
+		}
+	}
+	return markdownView(a, insert)
+}
+
+func selectionTokens(a textarea.Model, plain []string, tokens [][]token, selection vimSelection) [][]token {
+	lines := strings.Split(a.Value(), "\n")
+	out := make([][]token, len(tokens))
+	for y, row := range tokens {
+		out[y] = slices.Clone(row)
+		pos := a.PositionAt(0, y)
+		if pos.Row < selection.start.Row || pos.Row > selection.end.Row {
+			continue
+		}
+		from, to := 0, len([]rune(lines[pos.Row]))
+		if pos.Row == selection.start.Row {
+			from = selection.start.Col
+		}
+		if pos.Row == selection.end.Row {
+			to = selection.end.Col
+		}
+		base := pos.Col
+		if base >= to || base+len([]rune(plain[y])) <= from {
+			continue
+		}
+		var styled []token
+		for _, item := range row {
+			runes := []rune(item.text)
+			for i := 0; i < len(runes); {
+				selected := base+i >= from && base+i < to
+				end := i + 1
+				for end < len(runes) && (base+end >= from && base+end < to) == selected {
+					end++
+				}
+				style := item.style
+				if selected {
+					style = style.Background(colorThread).Foreground(colorOnPrimary)
+				}
+				styled = append(styled, token{text: string(runes[i:end]), style: style})
+				i = end
+			}
+			base += len(runes)
+		}
+		out[y] = styled
+	}
+	return out
+}
+
+func renderTokenLines(tokens [][]token) []string {
+	lines := make([]string, len(tokens))
+	for i, row := range tokens {
+		var b strings.Builder
+		for _, item := range row {
+			b.WriteString(item.style.Render(item.text))
+		}
+		lines[i] = b.String()
+	}
+	return lines
+}
+
+func markdownView(a textarea.Model, insert bool, selections ...vimSelection) string {
 	if a.Value() == "" {
 		return a.View()
 	}
@@ -646,6 +821,10 @@ func markdownView(a textarea.Model, insert bool) string {
 		}
 	} else {
 		tokens, rendered = markdownLines(plain)
+		if len(selections) > 0 {
+			tokens = selectionTokens(a, plain, tokens, selections[0])
+			rendered = renderTokenLines(tokens)
+		}
 	}
 	out := slices.Clone(rendered)
 	if cursor == nil || cursor.Y < 0 || cursor.Y >= len(out) {
