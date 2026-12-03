@@ -373,9 +373,11 @@ func markdownView(a textarea.Model, insert bool) string {
 	var tokens [][]token
 	var rendered []string
 	if insert {
-		tokens, rendered = make([][]token, len(plain)), plain
+		insertStyle := lipgloss.NewStyle().Foreground(colorForeground)
+		tokens, rendered = make([][]token, len(plain)), make([]string, len(plain))
 		for i, line := range plain {
-			tokens[i] = []token{{text: line}}
+			tokens[i] = []token{{text: line, style: insertStyle}}
+			rendered[i] = insertStyle.Render(line)
 		}
 	} else {
 		tokens, rendered = markdownLines(plain)
