@@ -2416,6 +2416,27 @@ func TestCommentEditorUsesVimModes(t *testing.T) {
 	}
 }
 
+func TestMarkdownViewSkipsHighlightingWhileInserting(t *testing.T) {
+	a := textarea.New()
+	a.Prompt, a.ShowLineNumbers = "", false
+	a.SetWidth(30)
+	a.Focus()
+	a.SetValue("# Title\n- **item**")
+	a.CursorEnd()
+
+	got := markdownView(a, true)
+	if plain := ansi.Strip(got); !strings.Contains(plain, "# Title") || !strings.Contains(plain, "- **item**") {
+		t.Fatalf("the editor should keep the Markdown source visible while inserting: %q", plain)
+	}
+	line := strings.Split(got, "\n")[0]
+	if want := lipgloss.NewStyle().Foreground(colorForeground).Render("#"); !strings.HasPrefix(line, strings.TrimSuffix(want, "\x1b[m")) {
+		t.Fatalf("the insert view should retain the theme foreground: %q", line)
+	}
+	if strings.Contains(line, lipgloss.NewStyle().Bold(true).Foreground(colorPrimary).Render("# Title")) {
+		t.Fatal("syntax highlighting should be deferred while inserting")
+	}
+}
+
 func TestMarkdownViewHighlightsAndDrawsTheCursor(t *testing.T) {
 	a := textarea.New()
 	a.Prompt, a.ShowLineNumbers = "", false

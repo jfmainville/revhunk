@@ -369,7 +369,19 @@ func markdownView(a textarea.Model, insert bool) string {
 	}
 	a.SetVirtualCursor(false)
 	cursor := a.Cursor()
-	tokens, rendered := markdownLines(strings.Split(ansi.Strip(a.View()), "\n"))
+	plain := strings.Split(ansi.Strip(a.View()), "\n")
+	var tokens [][]token
+	var rendered []string
+	if insert {
+		insertStyle := lipgloss.NewStyle().Foreground(colorForeground)
+		tokens, rendered = make([][]token, len(plain)), make([]string, len(plain))
+		for i, line := range plain {
+			tokens[i] = []token{{text: line, style: insertStyle}}
+			rendered[i] = insertStyle.Render(line)
+		}
+	} else {
+		tokens, rendered = markdownLines(plain)
+	}
 	out := slices.Clone(rendered)
 	if cursor == nil || cursor.Y < 0 || cursor.Y >= len(out) {
 		return strings.Join(out, "\n")
