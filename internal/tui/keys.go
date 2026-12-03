@@ -12,92 +12,100 @@ import (
 )
 
 type keyMap struct {
-	Quit        key.Binding
-	ForceQuit   key.Binding
-	Help        key.Binding
-	NextFocus   key.Binding
-	PrevFocus   key.Binding
-	FocusDiff   key.Binding
-	Down        key.Binding
-	Up          key.Binding
-	Top         key.Binding
-	Bottom      key.Binding
-	HalfDown    key.Binding
-	HalfUp      key.Binding
-	PageDown    key.Binding
-	PageUp      key.Binding
-	NextFile    key.Binding
-	PrevFile    key.Binding
-	NextChange  key.Binding
-	PrevChange  key.Binding
-	Open        key.Binding
-	Select      key.Binding
-	Cancel      key.Binding
-	Comment     key.Binding
-	FileComment key.Binding
-	Delete      key.Binding
-	DeleteAll   key.Binding
-	Viewed      key.Binding
-	Fold        key.Binding
-	Comments    key.Binding
-	Edit        key.Binding
-	Explorer    key.Binding
-	Send        key.Binding
-	Agent       key.Binding
-	Copy        key.Binding
-	Save        key.Binding
-	Newline     key.Binding
-	NextKind    key.Binding
-	PrevKind    key.Binding
-	Search      key.Binding
-	NextMatch   key.Binding
-	PrevMatch   key.Binding
-	DeleteChar  key.Binding
-	OpenFile    key.Binding
-	AgentTab    key.Binding
-	PullsTab    key.Binding
-	NextFilter  key.Binding
-	EditPR      key.Binding
-	OpenDiff    key.Binding
-	OpenURL     key.Binding
-	CreatePR    key.Binding
-	Actions     key.Binding
-	CommitInfo  key.Binding
-	PickDown    key.Binding
-	PickUp      key.Binding
-	Toggle      key.Binding
-	Reply       key.Binding
-	React       key.Binding
-	Resolve     key.Binding
-	NormalMode  key.Binding
-	LeaveInsert key.Binding
-	Insert      key.Binding
-	Append      key.Binding
-	InsertStart key.Binding
-	AppendEnd   key.Binding
-	OpenBelow   key.Binding
-	OpenAbove   key.Binding
-	CharLeft    key.Binding
-	CharRight   key.Binding
-	WordNext    key.Binding
-	WordPrev    key.Binding
-	LineStart   key.Binding
-	LineEnd     key.Binding
-	DeleteUnder key.Binding
-	Ops         operatorKeys
-	WindowLeft  key.Binding
-	WindowDown  key.Binding
-	WindowUp    key.Binding
-	WindowRight key.Binding
+	Quit          key.Binding
+	ForceQuit     key.Binding
+	Help          key.Binding
+	NextFocus     key.Binding
+	PrevFocus     key.Binding
+	FocusDiff     key.Binding
+	Down          key.Binding
+	Up            key.Binding
+	Top           key.Binding
+	Bottom        key.Binding
+	HalfDown      key.Binding
+	HalfUp        key.Binding
+	PageDown      key.Binding
+	PageUp        key.Binding
+	NextFile      key.Binding
+	PrevFile      key.Binding
+	NextChange    key.Binding
+	PrevChange    key.Binding
+	Open          key.Binding
+	Select        key.Binding
+	Cancel        key.Binding
+	Comment       key.Binding
+	FileComment   key.Binding
+	Delete        key.Binding
+	DeleteAll     key.Binding
+	Viewed        key.Binding
+	Fold          key.Binding
+	Comments      key.Binding
+	Edit          key.Binding
+	Explorer      key.Binding
+	Send          key.Binding
+	Agent         key.Binding
+	Copy          key.Binding
+	Save          key.Binding
+	Newline       key.Binding
+	NextKind      key.Binding
+	PrevKind      key.Binding
+	Search        key.Binding
+	NextMatch     key.Binding
+	PrevMatch     key.Binding
+	DeleteChar    key.Binding
+	OpenFile      key.Binding
+	AgentTab      key.Binding
+	PullsTab      key.Binding
+	NextFilter    key.Binding
+	EditPR        key.Binding
+	OpenDiff      key.Binding
+	OpenURL       key.Binding
+	CreatePR      key.Binding
+	Actions       key.Binding
+	CommitInfo    key.Binding
+	PickDown      key.Binding
+	PickUp        key.Binding
+	Toggle        key.Binding
+	Reply         key.Binding
+	React         key.Binding
+	Resolve       key.Binding
+	NormalMode    key.Binding
+	LeaveInsert   key.Binding
+	Insert        key.Binding
+	Append        key.Binding
+	InsertStart   key.Binding
+	AppendEnd     key.Binding
+	OpenBelow     key.Binding
+	OpenAbove     key.Binding
+	CharLeft      key.Binding
+	CharRight     key.Binding
+	WordNext      key.Binding
+	WordPrev      key.Binding
+	WordEnd       key.Binding
+	BigWordNext   key.Binding
+	BigWordPrev   key.Binding
+	LineStart     key.Binding
+	FirstNonBlank key.Binding
+	LineEnd       key.Binding
+	DeleteUnder   key.Binding
+	DeleteBefore  key.Binding
+	PasteAfter    key.Binding
+	PasteBefore   key.Binding
+	Ops           operatorKeys
+	WindowLeft    key.Binding
+	WindowDown    key.Binding
+	WindowUp      key.Binding
+	WindowRight   key.Binding
 }
 
 // operatorKeys stay out of the global sequences so c and d remain single keys outside text boxes.
 type operatorKeys struct {
-	InnerChange, WordChange, InnerDelete, WordDelete, ChangeToEnd, DeleteToEnd key.Binding
+	InnerChange, WordChange, InnerDelete, WordDelete, ChangeToEnd, DeleteToEnd                   key.Binding
+	ChangeToStart, DeleteToStart, ChangeWordEnd, DeleteWordEnd, DeleteLine, ChangeLine, YankLine key.Binding
 }
 
 func (o operatorKeys) list() []key.Binding {
-	return []key.Binding{o.InnerChange, o.WordChange, o.InnerDelete, o.WordDelete, o.ChangeToEnd, o.DeleteToEnd}
+	return []key.Binding{o.InnerChange, o.WordChange, o.InnerDelete, o.WordDelete, o.ChangeToEnd, o.DeleteToEnd, o.ChangeToStart, o.DeleteToStart, o.ChangeWordEnd, o.DeleteWordEnd, o.DeleteLine, o.ChangeLine, o.YankLine}
 }
 
 func bind(keys ...string) key.Binding {
@@ -106,85 +114,99 @@ func bind(keys ...string) key.Binding {
 
 func defaultKeys(leader string) keyMap {
 	return keyMap{
-		Quit:        bind("q"),
-		ForceQuit:   bind("ctrl+c"),
-		Help:        bind("?"),
-		NextFocus:   bind("tab"),
-		PrevFocus:   bind("shift+tab"),
-		FocusDiff:   bind("l"),
-		Down:        bind("j", "down"),
-		Up:          bind("k", "up"),
-		Top:         bind("g g"),
-		Bottom:      bind("G"),
-		HalfDown:    bind("ctrl+d"),
-		HalfUp:      bind("ctrl+u"),
-		PageDown:    bind("pgdown"),
-		PageUp:      bind("pgup", "b"),
-		NextFile:    bind("f", "] f"),
-		PrevFile:    bind("F", "[ f"),
-		NextChange:  bind("h", "}"),
-		PrevChange:  bind("H", "{"),
-		Open:        bind("enter"),
-		Select:      bind("v", "V"),
-		Cancel:      bind("esc"),
-		Comment:     bind("c"),
-		FileComment: bind("C"),
-		Delete:      bind("d d"),
-		DeleteAll:   bind("D D"),
-		Viewed:      bind("-"),
-		Fold:        bind("z a"),
-		Comments:    bind("t"),
-		Edit:        bind("e"),
-		Explorer:    bind(leader + " e"),
-		Send:        bind("S"),
-		Agent:       bind("g a"),
-		Copy:        bind("y"),
-		Save:        bind("ctrl+s"),
-		Newline:     bind("enter"),
-		NextKind:    bind("tab"),
-		PrevKind:    bind("shift+tab"),
-		Search:      bind("/"),
-		NextMatch:   bind("n", "ctrl+n"),
-		PrevMatch:   bind("N", "ctrl+p"),
-		DeleteChar:  bind("backspace"),
-		OpenFile:    bind("g f"),
-		AgentTab:    bind("1"),
-		PullsTab:    bind("2"),
-		NextFilter:  bind("s"),
-		EditPR:      bind("g e"),
-		OpenDiff:    bind("g d"),
-		OpenURL:     bind("g u"),
-		CreatePR:    bind("g c"),
-		Actions:     bind("A"),
-		CommitInfo:  bind("K"),
-		PickDown:    bind("down", "ctrl+n"),
-		PickUp:      bind("up", "ctrl+p"),
-		Toggle:      bind("space"),
-		Reply:       bind("r"),
-		React:       bind("+"),
-		Resolve:     bind("x"),
-		NormalMode:  bind("esc"),
-		LeaveInsert: bind("j"),
-		Insert:      bind("i"),
-		Append:      bind("a"),
-		InsertStart: bind("I"),
-		AppendEnd:   bind("A"),
-		OpenBelow:   bind("o"),
-		OpenAbove:   bind("O"),
-		CharLeft:    bind("h", "left"),
-		CharRight:   bind("l", "right"),
-		WordNext:    bind("w"),
-		WordPrev:    bind("b"),
-		LineStart:   bind("0"),
-		LineEnd:     bind("$"),
-		DeleteUnder: bind("x"),
+		Quit:          bind("q"),
+		ForceQuit:     bind("ctrl+c"),
+		Help:          bind("?"),
+		NextFocus:     bind("tab"),
+		PrevFocus:     bind("shift+tab"),
+		FocusDiff:     bind("l"),
+		Down:          bind("j", "down"),
+		Up:            bind("k", "up"),
+		Top:           bind("g g"),
+		Bottom:        bind("G"),
+		HalfDown:      bind("ctrl+d"),
+		HalfUp:        bind("ctrl+u"),
+		PageDown:      bind("pgdown"),
+		PageUp:        bind("pgup", "b"),
+		NextFile:      bind("f", "] f"),
+		PrevFile:      bind("F", "[ f"),
+		NextChange:    bind("h", "}"),
+		PrevChange:    bind("H", "{"),
+		Open:          bind("enter"),
+		Select:        bind("v", "V"),
+		Cancel:        bind("esc"),
+		Comment:       bind("c"),
+		FileComment:   bind("C"),
+		Delete:        bind("d d"),
+		DeleteAll:     bind("D D"),
+		Viewed:        bind("-"),
+		Fold:          bind("z a"),
+		Comments:      bind("t"),
+		Edit:          bind("e"),
+		Explorer:      bind(leader + " e"),
+		Send:          bind("S"),
+		Agent:         bind("g a"),
+		Copy:          bind("y"),
+		Save:          bind("ctrl+s"),
+		Newline:       bind("enter"),
+		NextKind:      bind("tab"),
+		PrevKind:      bind("shift+tab"),
+		Search:        bind("/"),
+		NextMatch:     bind("n", "ctrl+n"),
+		PrevMatch:     bind("N", "ctrl+p"),
+		DeleteChar:    bind("backspace"),
+		OpenFile:      bind("g f"),
+		AgentTab:      bind("1"),
+		PullsTab:      bind("2"),
+		NextFilter:    bind("s"),
+		EditPR:        bind("g e"),
+		OpenDiff:      bind("g d"),
+		OpenURL:       bind("g u"),
+		CreatePR:      bind("g c"),
+		Actions:       bind("A"),
+		CommitInfo:    bind("K"),
+		PickDown:      bind("down", "ctrl+n"),
+		PickUp:        bind("up", "ctrl+p"),
+		Toggle:        bind("space"),
+		Reply:         bind("r"),
+		React:         bind("+"),
+		Resolve:       bind("x"),
+		NormalMode:    bind("esc"),
+		LeaveInsert:   bind("j"),
+		Insert:        bind("i"),
+		Append:        bind("a"),
+		InsertStart:   bind("I"),
+		AppendEnd:     bind("A"),
+		OpenBelow:     bind("o"),
+		OpenAbove:     bind("O"),
+		CharLeft:      bind("h", "left"),
+		CharRight:     bind("l", "right"),
+		WordNext:      bind("w"),
+		WordPrev:      bind("b"),
+		WordEnd:       bind("e"),
+		BigWordNext:   bind("W"),
+		BigWordPrev:   bind("B"),
+		LineStart:     bind("0"),
+		FirstNonBlank: bind("^"),
+		LineEnd:       bind("$"),
+		DeleteUnder:   bind("x"),
+		DeleteBefore:  bind("X"),
+		PasteAfter:    bind("p"),
+		PasteBefore:   bind("P"),
 		Ops: operatorKeys{
-			InnerChange: bind("c i w"),
-			WordChange:  bind("c w"),
-			InnerDelete: bind("d i w"),
-			WordDelete:  bind("d w"),
-			ChangeToEnd: bind("c $"),
-			DeleteToEnd: bind("d $"),
+			InnerChange:   bind("c i w"),
+			WordChange:    bind("c w"),
+			InnerDelete:   bind("d i w"),
+			WordDelete:    bind("d w"),
+			ChangeToEnd:   bind("c $"),
+			DeleteToEnd:   bind("d $"),
+			ChangeToStart: bind("c 0", "c ^"),
+			DeleteToStart: bind("d 0", "d ^"),
+			ChangeWordEnd: bind("c e"),
+			DeleteWordEnd: bind("d e"),
+			DeleteLine:    bind("d d"),
+			ChangeLine:    bind("c c"),
+			YankLine:      bind("y y"),
 		},
 		WindowLeft:  bind("ctrl+w h"),
 		WindowDown:  bind("ctrl+w j"),
@@ -379,9 +401,11 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "insert at the line start, end", keys: []key.Binding{k.InsertStart, k.AppendEnd}},
 			{desc: "open a line below, above", keys: []key.Binding{k.OpenBelow, k.OpenAbove}},
 			{desc: "left / right", keys: []key.Binding{k.CharLeft, k.CharRight}},
-			{desc: "next / previous word", keys: []key.Binding{k.WordNext, k.WordPrev}},
-			{desc: "line start / end", keys: []key.Binding{k.LineStart, k.LineEnd}},
-			{desc: "delete or change a character, line, or word", keys: []key.Binding{k.DeleteUnder, k.Delete, k.Ops.InnerDelete, k.Ops.WordDelete, k.Ops.InnerChange, k.Ops.WordChange}},
+			{desc: "word / WORD next, previous, end", keys: []key.Binding{k.WordNext, k.WordPrev, k.WordEnd, k.BigWordNext, k.BigWordPrev}},
+			{desc: "line start, first non-blank, line end", keys: []key.Binding{k.LineStart, k.FirstNonBlank, k.LineEnd}},
+
+			{desc: "delete, change, yank, paste", keys: []key.Binding{k.DeleteUnder, k.DeleteBefore, k.PasteAfter, k.PasteBefore, k.Delete, k.Ops.InnerDelete, k.Ops.WordDelete, k.Ops.InnerChange, k.Ops.WordChange, k.Ops.ChangeToEnd, k.Ops.DeleteToEnd, k.Ops.ChangeToStart, k.Ops.DeleteToStart, k.Ops.ChangeWordEnd, k.Ops.DeleteWordEnd, k.Ops.ChangeLine, k.Ops.YankLine}},
+
 			{desc: "cancel, from normal", keys: []key.Binding{k.Cancel}},
 		}},
 		{"anywhere", []hint{

@@ -2,6 +2,30 @@ package tui
 
 import "testing"
 
+func TestWordPosition(t *testing.T) {
+	text := []rune("alpha.beta gamma")
+	tests := []struct {
+		name      string
+		pos       int
+		direction int
+		end       bool
+		big       bool
+		want      int
+	}{
+		{"end of word", 0, 1, true, false, 4},
+		{"next punctuation word", 0, 1, false, false, 5},
+		{"next big word", 0, 1, false, true, 11},
+		{"previous word", 15, -1, false, false, 11},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := wordPosition(text, tt.pos, tt.direction, tt.end, tt.big); got != tt.want {
+				t.Fatalf("wordPosition(%d, %d, %t, %t) = %d, want %d", tt.pos, tt.direction, tt.end, tt.big, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestDeleteWord(t *testing.T) {
 	tests := []struct {
 		name string
@@ -80,6 +104,59 @@ func TestCommentEditorChangesAndDeletesWords(t *testing.T) {
 	m = pressRun(t, m, "esc", "0", "d", "i", "w")
 	if got := m.editor.area.Value(); got != " world" {
 		t.Fatalf("diw should delete the word in the comment, value=%q", got)
+	}
+}
+
+func TestCountsAndOperatorMotions(t *testing.T) {
+	for _, input := range []string{"d2w", "2dw"} {
+		t.Run(input, func(t *testing.T) {
+			m, _ := pullsModel(t)
+			m = runAction(t, m, "comment")
+			m.modal.area.SetValue("one two three")
+			m = pressRun(t, m, "esc")
+			m = typeText(t, m, "gg0"+input)
+			if got := m.modal.area.Value(); got != "three" || m.modal.mode() != "normal" {
+				t.Fatalf("%s should delete two words, value=%q mode=%q", input, got, m.modal.mode())
+			}
+		})
+	}
+}
+
+func TestCountedMotionsAndLineYank(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m = pressRun(t, m, "esc")
+	m = typeText(t, m, "2j")
+	if m.modal.area.Line() != 2 {
+		t.Fatalf("2j should move two lines, cursor row=%d", m.modal.area.Line())
+	}
+	m = typeText(t, m, "2gg")
+	if m.modal.area.Line() != 1 {
+		t.Fatalf("2gg should move to line two, cursor row=%d", m.modal.area.Line())
+	}
+	m = typeText(t, m, "1G2G")
+	if m.modal.area.Line() != 1 {
+		t.Fatalf("a count before G should select that line, cursor row=%d", m.modal.area.Line())
+	}
+	m = typeText(t, m, "yyp")
+	if got := m.modal.area.Value(); got != "one\ntwo\ntwo\nthree" {
+		t.Fatalf("yy and p should duplicate the selected line, value=%q", got)
+	}
+}
+
+func TestVimWordVariantsAndLineStart(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("  alpha.beta gamma")
+	m = pressRun(t, m, "esc")
+	m = typeText(t, m, "^W")
+	if m.modal.area.Column() != 13 {
+		t.Fatalf("W should move to the next whitespace-delimited word, column=%d", m.modal.area.Column())
+	}
+	m = typeText(t, m, "X")
+	if got := m.modal.area.Value(); got != "  alpha.betagamma" {
+		t.Fatalf("X should delete before the cursor, value=%q", got)
 	}
 }
 
