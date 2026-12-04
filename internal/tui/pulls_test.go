@@ -564,6 +564,16 @@ func TestActionsListEveryPullRequestAction(t *testing.T) {
 	}
 }
 
+func TestCopilotRequestFailureShowsError(t *testing.T) {
+	m, host := pullsModel(t)
+	host.err = errors.New("request Copilot review: gh pr: Could not request a review from @copilot")
+	m = runAction(t, m, "copilot")
+	kind, message := m.status()
+	if !host.has("copilot o/r#7") || kind != "error" || message != host.err.Error() || m.notice != "" {
+		t.Fatalf("calls=%q status=%q %q notice=%q", host.calls, kind, message, m.notice)
+	}
+}
+
 func TestCopilotAndCloseActions(t *testing.T) {
 	m, host := pullsModel(t)
 	if m = runAction(t, m, "copilot"); !host.has("copilot o/r#7") || host.last() != "detail o/r#7" || m.notice != "requested a review of #7 from Copilot" {

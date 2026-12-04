@@ -368,6 +368,10 @@ func TestLabelsCopilotCloseAndDraft(t *testing.T) {
 	if err := c.RequestCopilotReview(ctx, pr); err != nil || !reflect.DeepEqual(f.calls[1], []string{"pr", "edit", "7", "--repo", "o/r", "--add-reviewer", "@copilot"}) {
 		t.Fatalf("copilot call = %q, %v", f.calls[1], err)
 	}
+	rejected := (&fakeGH{err: errors.New("gh pr: Could not request a review from @copilot")}).client()
+	if err := rejected.RequestCopilotReview(ctx, pr); err == nil || err.Error() != "request Copilot review: gh pr: Could not request a review from @copilot" {
+		t.Fatalf("Copilot rejection = %v", err)
+	}
 	if err := c.Close(ctx, pr, " "); err != nil || !reflect.DeepEqual(f.calls[2], []string{"pr", "close", "7", "--repo", "o/r"}) {
 		t.Fatalf("close without a comment = %q, %v", f.calls[2], err)
 	}
