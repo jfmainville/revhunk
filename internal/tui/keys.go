@@ -91,6 +91,8 @@ type keyMap struct {
 	DeleteBefore  key.Binding
 	PasteAfter    key.Binding
 	PasteBefore   key.Binding
+	Undo          key.Binding
+	Redo          key.Binding
 	Visual        key.Binding
 	VisualLine    key.Binding
 	Ops           operatorKeys
@@ -195,6 +197,8 @@ func defaultKeys(leader string) keyMap {
 		DeleteBefore:  bind("X"),
 		PasteAfter:    bind("p"),
 		PasteBefore:   bind("P"),
+		Undo:          bind("u"),
+		Redo:          bind("ctrl+r"),
 		Visual:        bind("v"),
 		VisualLine:    bind("V"),
 		Ops: operatorKeys{
@@ -407,7 +411,7 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "left / right, select characters / lines", keys: []key.Binding{k.CharLeft, k.CharRight, k.Visual, k.VisualLine}},
 			{desc: "word / WORD next, previous, end", keys: []key.Binding{k.WordNext, k.WordPrev, k.WordEnd, k.BigWordNext, k.BigWordPrev}},
 			{desc: "line start, first non-blank, line end", keys: []key.Binding{k.LineStart, k.FirstNonBlank, k.LineEnd}},
-			{desc: "delete, change, yank, paste", keys: []key.Binding{k.DeleteUnder, k.DeleteBefore, k.PasteAfter, k.PasteBefore, k.Delete, k.Ops.InnerDelete, k.Ops.WordDelete, k.Ops.InnerChange, k.Ops.WordChange, k.Ops.ChangeToEnd, k.Ops.DeleteToEnd, k.Ops.ChangeToStart, k.Ops.DeleteToStart, k.Ops.ChangeWordEnd, k.Ops.DeleteWordEnd, k.Ops.ChangeLine, k.Ops.YankLine}},
+			{desc: "delete, change, yank, paste, undo / redo", keys: []key.Binding{k.DeleteUnder, k.DeleteBefore, k.PasteAfter, k.PasteBefore, k.Delete, k.Ops.InnerDelete, k.Ops.WordDelete, k.Ops.InnerChange, k.Ops.WordChange, k.Ops.ChangeToEnd, k.Ops.DeleteToEnd, k.Ops.ChangeToStart, k.Ops.DeleteToStart, k.Ops.ChangeWordEnd, k.Ops.DeleteWordEnd, k.Ops.ChangeLine, k.Ops.YankLine, k.Undo, k.Redo}},
 
 			{desc: "cancel, from normal", keys: []key.Binding{k.Cancel}},
 		}},
@@ -432,7 +436,7 @@ func (k keyMap) vimHints(mode string) []hint {
 	case "insert":
 		return []hint{{desc: "normal", label: k.leaveLabel()}}
 	case "normal":
-		return []hint{{desc: "insert", keys: []key.Binding{k.Insert}}, {desc: "visual characters / lines", keys: []key.Binding{k.Visual, k.VisualLine}}, {desc: "cancel", keys: []key.Binding{k.Cancel}}}
+		return []hint{{desc: "insert", keys: []key.Binding{k.Insert}}, {desc: "visual characters / lines", keys: []key.Binding{k.Visual, k.VisualLine}}, {desc: "undo / redo", keys: []key.Binding{k.Undo, k.Redo}}, {desc: "cancel", keys: []key.Binding{k.Cancel}}}
 	case "visual":
 		return []hint{{desc: "delete / yank / change selection", label: "d y c"}, {desc: "extend selection", keys: []key.Binding{k.Down, k.Up, k.CharLeft, k.CharRight}}, {desc: "exit / switch selection mode", keys: []key.Binding{k.Visual, k.VisualLine, k.Cancel}}}
 	}

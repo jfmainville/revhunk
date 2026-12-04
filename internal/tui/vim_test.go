@@ -269,6 +269,62 @@ func TestVisualModeSwitchPreservesAnchor(t *testing.T) {
 	}
 }
 
+func TestUndoAndRedoCommentText(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m = typeText(t, m, "hello")
+	m = pressRun(t, m, "esc", "u")
+	if got := m.modal.area.Value(); got != "" {
+		t.Fatalf("u should undo the insert, value=%q", got)
+	}
+	m = pressRun(t, m, "ctrl+r")
+	if got := m.modal.area.Value(); got != "hello" {
+		t.Fatalf("ctrl+r should restore the insert, value=%q", got)
+	}
+	m = pressRun(t, m, "0", "x", "u")
+	if got := m.modal.area.Value(); got != "hello" {
+		t.Fatalf("u should restore a normal-mode deletion, value=%q", got)
+	}
+	m = pressRun(t, m, "ctrl+r")
+	if got := m.modal.area.Value(); got != "ello" {
+		t.Fatalf("ctrl+r should redo the deletion, value=%q", got)
+	}
+}
+
+func TestUndoAndRedoURLField(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = pressRun(t, m, "g", "u")
+	m = typeText(t, m, "https://example.com")
+	m = pressRun(t, m, "esc", "u")
+	if got := m.modal.fields[0].Value(); got != "" {
+		t.Fatalf("u should undo URL input, value=%q", got)
+	}
+	m = pressRun(t, m, "ctrl+r")
+	if got := m.modal.fields[0].Value(); got != "https://example.com" {
+		t.Fatalf("ctrl+r should restore URL input, value=%q", got)
+	}
+}
+
+func TestUndoAndRedoWithoutHistoryAreSafe(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("unchanged")
+	m = pressRun(t, m, "esc", "u", "ctrl+r")
+	if got := m.modal.area.Value(); got != "unchanged" {
+		t.Fatalf("undo and redo without history should leave the text alone, value=%q", got)
+	}
+}
+
+func TestYankRegisterSurvivesEditorSessions(t *testing.T) {
+	m, _ := loaded(t)
+	m, _ = press(t, m, "l", "c")
+	m.editor.area.SetValue("remember me")
+	m = pressRun(t, m, "esc", "0", "y", "y", "esc", "c", "esc", "p")
+	if got := strings.TrimSpace(m.editor.area.Value()); got != "remember me" {
+		t.Fatalf("the register should survive opening another editor, value=%q", m.editor.area.Value())
+	}
+}
+
 func TestPendingOperatorsOnlyStartInTextBoxes(t *testing.T) {
 	k := defaultKeys("space")
 	for _, seq := range []string{"c", "c i", "d", "d i", "g"} {

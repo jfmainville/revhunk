@@ -626,6 +626,7 @@ func (m *Model) openDiff(pr review.PullRequest) tea.Cmd {
 		return nil
 	}
 	d := New(m.openReview(pr), m.root, pr.Base)
+	d.register = m.register
 	d.reviewPullRequest(m.host, pr)
 	m.diffGen++
 	m.diff = &d
@@ -655,6 +656,7 @@ const gutter = 13
 func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 	w := m.modalWidth(kind) - 4
 	d := modalState{open: true, kind: kind, pr: pr}
+	d.shared, d.headlineVim.shared = m.register, m.register
 	switch kind {
 	case modalEdit:
 		d.title, d.hasArea, d.titled = fmt.Sprintf("edit #%d", pr.Number), true, true
@@ -1299,10 +1301,18 @@ func (m Model) pasteModal(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch f := d.field(); {
 	case f >= 0:
+		before, mode := snapshotField(&d.fields[f]), d.vimState.mode()
 		d.fields[f], cmd = d.fields[f].Update(msg)
+		d.vimState.record(before, snapshotField(&d.fields[f]), mode)
 		d.cursor = 0
 	case d.text() != nil:
+		v := &d.vimState
+		if d.onHeadline() {
+			v = &d.headlineVim
+		}
+		before, mode := snapshotArea(d.text()), v.mode()
 		*d.text(), cmd = d.text().Update(msg)
+		v.record(before, snapshotArea(d.text()), mode)
 		d.oneLineTitle()
 	}
 	return m, cmd

@@ -161,6 +161,7 @@ type Model struct {
 	focus      focusArea
 	editing    bool
 	editor     editorState
+	register   *vimRegister
 	prefix     string
 	help       bool
 	commitInfo bool
@@ -209,6 +210,7 @@ func New(svc *review.Service, root, base string) Model {
 		anchor:    -1,
 		dragFrom:  -1,
 		keys:      defaultKeys("space"),
+		register:  &vimRegister{},
 		focus:     focusFiles,
 		loading:   true,
 		every:     pollEvery,
@@ -453,7 +455,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.modal.open:
 			return m.pasteModal(msg)
 		case m.editing:
+			before, mode := snapshotArea(&m.editor.area), m.editor.mode()
 			m.editor.area, cmd = m.editor.area.Update(msg)
+			m.editor.record(before, snapshotArea(&m.editor.area), mode)
 			m.fitEditor()
 		case m.diff != nil && m.tab == tabPulls:
 			return m.updateNested(msg)
@@ -1492,6 +1496,7 @@ func (m *Model) openEditor(target review.Comment) tea.Cmd {
 	area.SetHeight(3)
 	cmd := area.Focus()
 	m.editor = editorState{area: area, target: target}
+	m.editor.shared = m.register
 	m.editing, m.anchor, m.focus = true, -1, focusDiff
 	m.relayout()
 	m.revealEditor()
