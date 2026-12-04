@@ -16,21 +16,62 @@ import (
 )
 
 type vimState struct {
-	normal  bool
-	pending string
+	normal        bool
+	pending       string
+	count         int
+	operatorCount int
+	sequenceCount int
+	register      string
+	visual        bool
+	visualLine    bool
+	visualRow     int
+	visualCol     int
+	registerLine  bool
+}
+
+type vimSelection struct {
+	start    textarea.Position
+	end      textarea.Position
+	linewise bool
 }
 
 func (v vimState) mode() string {
+	if v.visual {
+		return "visual"
+	}
 	if v.normal {
 		return "normal"
 	}
 	return "insert"
 }
 
+func (v vimState) selection(a textarea.Model) (vimSelection, bool) {
+	if !v.visual {
+		return vimSelection{}, false
+	}
+	start := textarea.Position{Row: v.visualRow, Col: v.visualCol}
+	end := textarea.Position{Row: a.Line(), Col: a.Column()}
+	if end.Row < start.Row || end.Row == start.Row && end.Col < start.Col {
+		start, end = end, start
+	}
+	lines := strings.Split(a.Value(), "\n")
+	if v.visualLine {
+		start.Col = 0
+		end.Col = len([]rune(lines[end.Row]))
+	} else if end.Col < len([]rune(lines[end.Row])) {
+		end.Col++
+	}
+	return vimSelection{start: start, end: end, linewise: v.visualLine}, true
+}
+
 func (v *vimState) update(a *textarea.Model, msg tea.KeyPressMsg, k keyMap) tea.Cmd {
 	switch key := msg.String(); {
 	case v.normal:
-		v.normalKey(a, key, k)
+		if v.visual {
+			v.visualKey(a, key, k)
+		} else {
+			v.normalKey(a, key, k)
+		}
 		*a, _ = a.Update(nil)
 		return nil
 	case is(key, k.NormalMode):
@@ -67,6 +108,35 @@ func (v *vimState) sequence(key string) string {
 	seq := v.pending + " " + key
 	v.pending = ""
 	return seq
+}
+
+func (v *vimState) readCount(key string) bool {
+	if len(key) != 1 || key[0] < '0' || key[0] > '9' || key == "0" && v.count == 0 {
+		return false
+	}
+	v.count = min(v.count*10+int(key[0]-'0'), 1000)
+	return true
+}
+
+func (v *vimState) takeCount() int {
+	count := max(v.count, 1)
+	v.count = 0
+	return count
+}
+
+func (v *vimState) operatorRepeat(count int) int {
+	repeat := max(v.operatorCount, 1) * count
+	v.operatorCount = 0
+	return repeat
+}
+
+func (v *vimState) reset() {
+	v.pending = ""
+	v.count = 0
+	v.operatorCount = 0
+	v.sequenceCount = 0
+	v.visual = false
+	v.visualLine = false
 }
 
 func placeCursor(a *textarea.Model, row, col int) {
@@ -127,18 +197,26 @@ func deleteWord(line []rune, col int, span wordSpan) ([]rune, int) {
 	return slices.Concat(line[:start], line[end:]), start
 }
 
-func (v *vimState) areaWord(a *textarea.Model, span wordSpan, change bool) {
+func (v *vimState) areaWord(a *textarea.Model, span wordSpan, change bool, count int) {
 	lines := strings.Split(a.Value(), "\n")
-	row := a.Line()
-	line, col := deleteWord([]rune(lines[row]), a.Column(), span)
-	lines[row] = string(line)
+	row, col := a.Line(), a.Column()
+	for range count {
+		line, next := deleteWord([]rune(lines[row]), col, span)
+		if next == col && len(line) == len([]rune(lines[row])) {
+			break
+		}
+		lines[row], col = string(line), next
+	}
 	a.SetValue(strings.Join(lines, "\n"))
 	placeCursor(a, row, col)
 	v.normal = !change
 }
 
-func (v *vimState) fieldWord(f *textinput.Model, span wordSpan, change bool) {
-	line, col := deleteWord([]rune(f.Value()), f.Position(), span)
+func (v *vimState) fieldWord(f *textinput.Model, span wordSpan, change bool, count int) {
+	line, col := []rune(f.Value()), f.Position()
+	for range count {
+		line, col = deleteWord(line, col, span)
+	}
 	f.SetValue(string(line))
 	f.SetCursor(col)
 	v.normal = !change
@@ -147,6 +225,9 @@ func (v *vimState) fieldWord(f *textinput.Model, span wordSpan, change bool) {
 func (v *vimState) fieldKey(f *textinput.Model, msg tea.KeyPressMsg, k keyMap) tea.Cmd {
 	key := msg.String()
 	if v.normal {
+		if v.readCount(key) {
+			return nil
+		}
 		v.fieldNormalKey(f, v.sequence(key), k)
 		return nil
 	}
@@ -168,11 +249,21 @@ func (v *vimState) fieldKey(f *textinput.Model, msg tea.KeyPressMsg, k keyMap) t
 }
 
 func (v *vimState) fieldNormalKey(f *textinput.Model, key string, k keyMap) {
+	count := v.takeCount()
+	if key == "g g" {
+		count *= max(v.sequenceCount, 1)
+		v.sequenceCount = 0
+	} else if strings.Contains(key, " ") {
+		v.sequenceCount = 0
+	}
+	if key == "c" || key == "d" || key == "y" {
+		v.operatorCount = count
+	}
 	switch {
 	case is(key, k.Insert):
 		v.normal = false
 	case is(key, k.Append):
-		f.SetCursor(f.Position() + 1)
+		f.SetCursor(min(f.Position()+1, len([]rune(f.Value()))))
 		v.normal = false
 	case is(key, k.InsertStart):
 		f.CursorStart()
@@ -181,118 +272,206 @@ func (v *vimState) fieldNormalKey(f *textinput.Model, key string, k keyMap) {
 		f.CursorEnd()
 		v.normal = false
 	case is(key, k.CharLeft):
-		f.SetCursor(f.Position() - 1)
+		for range count {
+			f.SetCursor(f.Position() - 1)
+		}
 	case is(key, k.CharRight):
-		f.SetCursor(min(f.Position()+1, max(len([]rune(f.Value()))-1, 0)))
+		for range count {
+			f.SetCursor(min(f.Position()+1, max(len([]rune(f.Value()))-1, 0)))
+		}
+	case is(key, k.WordNext), is(key, k.BigWordNext), is(key, k.WordPrev), is(key, k.BigWordPrev), is(key, k.WordEnd):
+		for range count {
+			fieldMoveWord(f, key, k)
+		}
 	case is(key, k.LineStart):
 		f.CursorStart()
+	case is(key, k.FirstNonBlank):
+		line := []rune(f.Value())
+		col := 0
+		for col < len(line) && unicode.IsSpace(line[col]) {
+			col++
+		}
+		f.SetCursor(col)
 	case is(key, k.LineEnd):
 		f.CursorEnd()
 	case is(key, k.DeleteUnder):
-		*f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+		for range count {
+			*f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+		}
+	case is(key, k.DeleteBefore):
+		for range count {
+			*f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+		}
 	case is(key, k.Ops.InnerChange):
-		v.fieldWord(f, wordInner, true)
+		v.fieldWord(f, wordInner, true, v.operatorRepeat(count))
 	case is(key, k.Ops.WordChange):
-		v.fieldWord(f, wordEnd, true)
+		v.fieldWord(f, wordEnd, true, v.operatorRepeat(count))
 	case is(key, k.Ops.InnerDelete):
-		v.fieldWord(f, wordInner, false)
+		v.fieldWord(f, wordInner, false, v.operatorRepeat(count))
 	case is(key, k.Ops.WordDelete):
-		v.fieldWord(f, wordNext, false)
+		v.fieldWord(f, wordNext, false, v.operatorRepeat(count))
 	case is(key, k.Ops.ChangeToEnd):
-		v.fieldWord(f, wordLineEnd, true)
+		v.fieldWord(f, wordLineEnd, true, v.operatorRepeat(count))
 	case is(key, k.Ops.DeleteToEnd):
-		v.fieldWord(f, wordLineEnd, false)
+		v.fieldWord(f, wordLineEnd, false, v.operatorRepeat(count))
+	case is(key, k.Ops.ChangeToStart), is(key, k.Ops.DeleteToStart):
+		line, col := []rune(f.Value()), f.Position()
+		f.SetValue(string(line[col:]))
+		f.SetCursor(0)
+		v.normal = is(key, k.Ops.DeleteToStart)
+		v.operatorCount = 0
+	case is(key, k.Ops.ChangeWordEnd), is(key, k.Ops.DeleteWordEnd):
+		v.fieldWord(f, wordEnd, is(key, k.Ops.ChangeWordEnd), v.operatorRepeat(count))
+	case is(key, k.Ops.DeleteLine), is(key, k.Ops.ChangeLine):
+		v.register = f.Value()
+		f.SetValue("")
+		f.CursorStart()
+		v.normal = is(key, k.Ops.DeleteLine)
+		v.operatorCount = 0
+	case is(key, k.Ops.YankLine):
+		v.register = f.Value()
+		v.operatorCount = 0
+	case is(key, k.PasteAfter), is(key, k.PasteBefore):
+		insertFieldText(f, v.register, is(key, k.PasteBefore))
+	case key == "d" || key == "c" || key == "y":
+		v.pending = key
 	default:
 		if k.pendingOp(key) {
 			v.pending = key
+			if key == "g" {
+				v.sequenceCount = count
+			}
 		}
 	}
 }
 
 func (v *vimState) normalKey(a *textarea.Model, key string, k keyMap) {
+	if v.readCount(key) {
+		return
+	}
+	hasCount := v.count > 0
+	count := v.takeCount()
+	if key == "c" || key == "d" || key == "y" {
+		v.operatorCount = count
+	}
 	seq := v.sequence(key)
+	if is(seq, k.Top) {
+		count *= max(v.sequenceCount, 1)
+		v.sequenceCount = 0
+	} else if seq != key {
+		v.sequenceCount = 0
+	}
 	lines := strings.Split(a.Value(), "\n")
+	operatorCount := max(v.operatorCount, 1) * count
 	switch {
 	case is(seq, k.Top):
-		a.MoveToBegin()
-	case is(seq, k.Delete):
+		placeCursor(a, max(count-1, 0), 0)
+	case is(seq, k.Delete), is(seq, k.Ops.DeleteLine), is(seq, k.Ops.ChangeLine), is(seq, k.Ops.YankLine):
 		row := a.Line()
-		lines = slices.Delete(lines, row, row+1)
-		a.SetValue(strings.Join(lines, "\n"))
-		placeCursor(a, min(row, len(lines)-1), 0)
+		if is(seq, k.Ops.YankLine) {
+			v.register = strings.Join(lines[row:min(row+operatorCount, len(lines))], "\n") + "\n"
+			v.registerLine = true
+		} else if is(seq, k.Ops.ChangeLine) {
+			end := min(row+operatorCount, len(lines))
+			for i := row; i < end; i++ {
+				lines[i] = ""
+			}
+			a.SetValue(strings.Join(lines, "\n"))
+			placeCursor(a, row, 0)
+			v.normal = false
+		} else {
+			end := min(row+operatorCount, len(lines))
+			v.register = strings.Join(lines[row:end], "\n")
+			v.register += "\n"
+			lines = append(lines[:row], lines[end:]...)
+			if len(lines) == 0 {
+				lines = []string{""}
+			}
+			a.SetValue(strings.Join(lines, "\n"))
+			placeCursor(a, min(row, len(lines)-1), 0)
+		}
+		v.operatorCount = 0
 	case is(seq, k.Ops.InnerChange):
-		v.areaWord(a, wordInner, true)
+		v.areaWord(a, wordInner, true, operatorCount)
+		v.operatorCount = 0
 	case is(seq, k.Ops.WordChange):
-		v.areaWord(a, wordEnd, true)
+		v.areaWord(a, wordEnd, true, operatorCount)
+		v.operatorCount = 0
 	case is(seq, k.Ops.InnerDelete):
-		v.areaWord(a, wordInner, false)
+		v.areaWord(a, wordInner, false, operatorCount)
+		v.operatorCount = 0
 	case is(seq, k.Ops.WordDelete):
-		v.areaWord(a, wordNext, false)
-	case is(seq, k.Ops.ChangeToEnd):
-		v.areaWord(a, wordLineEnd, true)
-	case is(seq, k.Ops.DeleteToEnd):
-		v.areaWord(a, wordLineEnd, false)
+		v.areaWord(a, wordNext, false, operatorCount)
+		v.operatorCount = 0
+	case is(seq, k.Ops.ChangeToEnd), is(seq, k.Ops.DeleteToEnd):
+		v.areaWord(a, wordLineEnd, is(seq, k.Ops.ChangeToEnd), operatorCount)
+		v.operatorCount = 0
+	case is(seq, k.Ops.ChangeToStart), is(seq, k.Ops.DeleteToStart):
+		row, col := a.Line(), a.Column()
+		lines[row] = string([]rune(lines[row])[col:])
+		a.SetValue(strings.Join(lines, "\n"))
+		placeCursor(a, row, 0)
+		v.normal = is(seq, k.Ops.DeleteToStart)
+		v.operatorCount = 0
+	case is(seq, k.Ops.ChangeWordEnd), is(seq, k.Ops.DeleteWordEnd):
+		v.areaWord(a, wordEnd, is(seq, k.Ops.ChangeWordEnd), operatorCount)
+		v.operatorCount = 0
 	case seq != key:
 		if k.pendingOp(seq) {
 			v.pending = seq
 		}
-	case is(key, k.Down):
-		a.CursorDown()
-	case is(key, k.Up):
-		a.CursorUp()
+	case is(key, k.Visual), is(key, k.VisualLine):
+		v.visual, v.visualLine, v.pending = true, is(key, k.VisualLine), ""
+		v.visualRow, v.visualCol = a.Line(), a.Column()
+	case is(key, k.Down), is(key, k.Up), is(key, k.CharLeft), is(key, k.CharRight):
+		for range count {
+			switch {
+			case is(key, k.Down):
+				a.CursorDown()
+			case is(key, k.Up):
+				a.CursorUp()
+			case is(key, k.CharLeft) && a.Column() > 0:
+				sendKey(a, tea.KeyLeft, 0)
+			case is(key, k.CharRight) && a.Column() < len([]rune(lines[a.Line()])):
+				sendKey(a, tea.KeyRight, 0)
+			}
+		}
 	case is(key, k.Bottom):
-		a.MoveToEnd()
+		row := len(lines) - 1
+		if hasCount {
+			row = min(count-1, row)
+		}
+		placeCursor(a, row, 0)
 	case is(key, k.HalfDown):
-		for range max(a.Height()/2, 1) {
+		for range max(a.Height()/2*count, 1) {
 			a.CursorDown()
 		}
 	case is(key, k.HalfUp):
-		for range max(a.Height()/2, 1) {
+		for range max(a.Height()/2*count, 1) {
 			a.CursorUp()
 		}
-	case is(key, k.CharLeft):
-		if a.Column() > 0 {
-			sendKey(a, tea.KeyLeft, 0)
-		}
-	case is(key, k.CharRight):
-		if a.Column() < len([]rune(lines[a.Line()])) {
-			sendKey(a, tea.KeyRight, 0)
-		}
-	case is(key, k.WordNext):
-		line, i := []rune(lines[a.Line()]), a.Column()
-		for i < len(line) && line[i] != ' ' {
-			i++
-		}
-		for i < len(line) && line[i] == ' ' {
-			i++
-		}
-		if i == len(line) && a.Line() < len(lines)-1 {
-			a.CursorDown()
-			a.CursorStart()
-		} else {
-			a.SetCursorColumn(i)
-		}
-	case is(key, k.WordPrev):
-		line, i := []rune(lines[a.Line()]), a.Column()
-		for i > 0 && line[i-1] == ' ' {
-			i--
-		}
-		for i > 0 && line[i-1] != ' ' {
-			i--
-		}
-		if a.Column() == 0 && a.Line() > 0 {
-			a.CursorUp()
-			a.CursorEnd()
-		} else {
-			a.SetCursorColumn(i)
+	case is(key, k.WordNext), is(key, k.WordPrev), is(key, k.WordEnd), is(key, k.BigWordNext), is(key, k.BigWordPrev):
+		for range count {
+			moveAreaWord(a, key, k)
 		}
 	case is(key, k.LineStart):
 		a.CursorStart()
+	case is(key, k.FirstNonBlank):
+		line, col := []rune(lines[a.Line()]), 0
+		for col < len(line) && unicode.IsSpace(line[col]) {
+			col++
+		}
+		a.SetCursorColumn(col)
 	case is(key, k.LineEnd):
 		a.CursorEnd()
-	case is(key, k.DeleteUnder):
-		if a.Column() < len([]rune(lines[a.Line()])) {
-			sendKey(a, tea.KeyDelete, 0)
+	case is(key, k.DeleteUnder), is(key, k.DeleteBefore):
+		for range count {
+			if is(key, k.DeleteUnder) && a.Column() < len([]rune(lines[a.Line()])) {
+				sendKey(a, tea.KeyDelete, 0)
+			}
+			if is(key, k.DeleteBefore) && a.Column() > 0 {
+				sendKey(a, tea.KeyBackspace, 0)
+			}
 		}
 	case is(key, k.Insert):
 		v.normal = false
@@ -316,11 +495,227 @@ func (v *vimState) normalKey(a *textarea.Model, key string, k keyMap) {
 		a.InsertRune('\n')
 		a.CursorUp()
 		v.normal = false
+	case is(key, k.PasteAfter), is(key, k.PasteBefore):
+		insertAreaTextWithMode(a, v.register, v.registerLine, is(key, k.PasteBefore))
 	default:
 		if k.pendingOp(key) {
 			v.pending = key
+			if key == "g" {
+				v.sequenceCount = count
+			}
 		}
 	}
+}
+
+func (v *vimState) visualKey(a *textarea.Model, key string, k keyMap) {
+	if v.readCount(key) {
+		return
+	}
+	switch {
+	case is(key, k.Visual):
+		v.visual, v.visualLine, v.pending = false, false, ""
+		return
+	case is(key, k.VisualLine):
+		v.visualLine = true
+		return
+	case key == "d", is(key, k.DeleteUnder):
+		v.applyVisual(a, false, false)
+		return
+	case is(key, k.Copy):
+		v.applyVisual(a, true, false)
+		return
+	case is(key, k.Comment):
+		v.applyVisual(a, false, true)
+		return
+	case is(key, k.Cancel):
+		v.reset()
+		return
+	case is(key, k.Insert), is(key, k.Append), is(key, k.InsertStart), is(key, k.AppendEnd):
+		v.visual = false
+		v.normalKey(a, key, k)
+		return
+	case k.isPrefix(key), is(key, k.Down), is(key, k.Up), is(key, k.CharLeft), is(key, k.CharRight), is(key, k.HalfDown), is(key, k.HalfUp), is(key, k.Bottom), is(key, k.WordNext), is(key, k.WordPrev), is(key, k.WordEnd), is(key, k.BigWordNext), is(key, k.BigWordPrev), is(key, k.LineStart), is(key, k.FirstNonBlank), is(key, k.LineEnd):
+		v.normalKey(a, key, k)
+	}
+}
+
+func (v *vimState) applyVisual(a *textarea.Model, yank, change bool) {
+	selection, ok := v.selection(*a)
+	if !ok {
+		return
+	}
+	from, to := selectionOffsets(a.Value(), selection)
+	text := []rune(a.Value())
+	v.register = string(text[from:to])
+	if selection.linewise {
+		v.registerLine = true
+		if to < len(text) || to == len(text) && strings.HasSuffix(string(text), "\n") {
+			v.register = strings.TrimSuffix(v.register, "\n") + "\n"
+		}
+	} else {
+		v.registerLine = false
+	}
+	if !yank {
+		text = slices.Concat(text[:from], text[to:])
+		a.SetValue(string(text))
+		placeTextOffset(a, text, from)
+	}
+	v.visual, v.visualLine, v.pending = false, false, ""
+	v.count, v.operatorCount, v.sequenceCount = 0, 0, 0
+	v.normal = !change
+}
+
+func selectionOffsets(value string, selection vimSelection) (int, int) {
+	lines := strings.Split(value, "\n")
+	offset := func(pos textarea.Position) int {
+		n := pos.Col
+		for row := 0; row < pos.Row; row++ {
+			n += len([]rune(lines[row])) + 1
+		}
+		return n
+	}
+	from, to := offset(selection.start), offset(selection.end)
+	if selection.linewise && selection.end.Row < len(lines)-1 {
+		to++
+	}
+	return from, to
+}
+
+func placeTextOffset(a *textarea.Model, text []rune, offset int) {
+	lines := strings.Split(string(text[:offset]), "\n")
+	placeCursor(a, len(lines)-1, len([]rune(lines[len(lines)-1])))
+}
+
+func fieldMoveWord(f *textinput.Model, key string, k keyMap) {
+	line, pos := []rune(f.Value()), f.Position()
+	big := is(key, k.BigWordNext) || is(key, k.BigWordPrev)
+	direction := 1
+	end := is(key, k.WordEnd)
+	if is(key, k.WordPrev) || is(key, k.BigWordPrev) {
+		direction = -1
+	}
+	f.SetCursor(wordPosition(line, pos, direction, end, big))
+}
+
+func moveAreaWord(a *textarea.Model, key string, k keyMap) {
+	if (is(key, k.WordPrev) || is(key, k.BigWordPrev)) && a.Column() == 0 && a.Line() > 0 {
+		a.CursorUp()
+		a.CursorEnd()
+		return
+	}
+	text := []rune(a.Value())
+	pos := 0
+	for row, line := range strings.Split(a.Value(), "\n") {
+		if row < a.Line() {
+			pos += len([]rune(line)) + 1
+			continue
+		}
+		pos += min(a.Column(), len([]rune(line)))
+		break
+	}
+	big := is(key, k.BigWordNext) || is(key, k.BigWordPrev)
+	direction := 1
+	end := is(key, k.WordEnd)
+	if is(key, k.WordPrev) || is(key, k.BigWordPrev) {
+		direction = -1
+	}
+	pos = wordPosition(text, pos, direction, end, big)
+	lines := strings.Split(string(text[:pos]), "\n")
+	placeCursor(a, len(lines)-1, len([]rune(lines[len(lines)-1])))
+}
+
+func wordPosition(text []rune, pos, direction int, end, big bool) int {
+	class := func(r rune) int {
+		if unicode.IsSpace(r) {
+			return classBlank
+		}
+		if big {
+			return classWord
+		}
+		return charClass(r)
+	}
+	if direction < 0 {
+		pos = min(pos-1, len(text)-1)
+		for pos >= 0 && class(text[pos]) == classBlank {
+			pos--
+		}
+		if pos < 0 {
+			return 0
+		}
+		current := class(text[pos])
+		for pos > 0 && class(text[pos-1]) == current {
+			pos--
+		}
+		return pos
+	}
+	if pos >= len(text) {
+		return max(len(text)-1, 0)
+	}
+	if end {
+		for pos < len(text) && class(text[pos]) == classBlank {
+			pos++
+		}
+		if pos >= len(text) {
+			return max(len(text)-1, 0)
+		}
+		current := class(text[pos])
+		for pos+1 < len(text) && class(text[pos+1]) == current {
+			pos++
+		}
+		return pos
+	}
+	current := class(text[pos])
+	for pos < len(text) && class(text[pos]) == current {
+		pos++
+	}
+	for pos < len(text) && class(text[pos]) == classBlank {
+		pos++
+	}
+	return min(pos, max(len(text)-1, 0))
+}
+
+func insertFieldText(f *textinput.Model, text string, before bool) {
+	text = strings.TrimSuffix(text, "\n")
+	if text == "" {
+		return
+	}
+	line, pos := []rune(f.Value()), f.Position()
+	if !before && pos < len(line) {
+		pos++
+	}
+	line = slices.Insert(line, pos, []rune(text)...)
+	f.SetValue(string(line))
+	f.SetCursor(pos + len([]rune(text)))
+}
+
+func insertAreaTextWithMode(a *textarea.Model, text string, linewise, before bool) {
+	if text == "" {
+		return
+	}
+	lines := strings.Split(a.Value(), "\n")
+	row := a.Line()
+	if linewise {
+		text = strings.TrimSuffix(text, "\n")
+		parts := strings.Split(text, "\n")
+		at := row
+		if !before {
+			at++
+		}
+		lines = slices.Insert(lines, at, parts...)
+		a.SetValue(strings.Join(lines, "\n"))
+		placeCursor(a, at, 0)
+		return
+	}
+	line := []rune(lines[row])
+	col := a.Column()
+	if !before && col < len(line) {
+		col++
+	}
+	insert := []rune(text)
+	line = slices.Insert(line, col, insert...)
+	lines[row] = string(line)
+	a.SetValue(strings.Join(lines, "\n"))
+	placeCursor(a, row, col+len(insert))
 }
 
 type markdownEntry struct {
@@ -363,7 +758,71 @@ func markdownLines(plain []string) ([][]token, []string) {
 	return e.tokens, e.rendered
 }
 
-func markdownView(a textarea.Model, insert bool) string {
+func markdownText(a textarea.Model, insert bool, state vimState, active bool) string {
+	if active {
+		if selection, ok := state.selection(a); ok {
+			return markdownView(a, insert, selection)
+		}
+	}
+	return markdownView(a, insert)
+}
+
+func selectionTokens(a textarea.Model, plain []string, tokens [][]token, selection vimSelection) [][]token {
+	lines := strings.Split(a.Value(), "\n")
+	out := make([][]token, len(tokens))
+	for y, row := range tokens {
+		out[y] = slices.Clone(row)
+		pos := a.PositionAt(0, y)
+		if pos.Row < selection.start.Row || pos.Row > selection.end.Row {
+			continue
+		}
+		from, to := 0, len([]rune(lines[pos.Row]))
+		if pos.Row == selection.start.Row {
+			from = selection.start.Col
+		}
+		if pos.Row == selection.end.Row {
+			to = selection.end.Col
+		}
+		base := pos.Col
+		if base >= to || base+len([]rune(plain[y])) <= from {
+			continue
+		}
+		var styled []token
+		for _, item := range row {
+			runes := []rune(item.text)
+			for i := 0; i < len(runes); {
+				selected := base+i >= from && base+i < to
+				end := i + 1
+				for end < len(runes) && (base+end >= from && base+end < to) == selected {
+					end++
+				}
+				style := item.style
+				if selected {
+					style = style.Background(colorThread).Foreground(colorOnPrimary)
+				}
+				styled = append(styled, token{text: string(runes[i:end]), style: style})
+				i = end
+			}
+			base += len(runes)
+		}
+		out[y] = styled
+	}
+	return out
+}
+
+func renderTokenLines(tokens [][]token) []string {
+	lines := make([]string, len(tokens))
+	for i, row := range tokens {
+		var b strings.Builder
+		for _, item := range row {
+			b.WriteString(item.style.Render(item.text))
+		}
+		lines[i] = b.String()
+	}
+	return lines
+}
+
+func markdownView(a textarea.Model, insert bool, selections ...vimSelection) string {
 	if a.Value() == "" {
 		return a.View()
 	}
@@ -381,6 +840,10 @@ func markdownView(a textarea.Model, insert bool) string {
 		}
 	} else {
 		tokens, rendered = markdownLines(plain)
+		if len(selections) > 0 {
+			tokens = selectionTokens(a, plain, tokens, selections[0])
+			rendered = renderTokenLines(tokens)
+		}
 	}
 	out := slices.Clone(rendered)
 	if cursor == nil || cursor.Y < 0 || cursor.Y >= len(out) {
@@ -411,9 +874,11 @@ func markdownView(a textarea.Model, insert bool) string {
 	}
 	switch {
 	case col >= x && insert:
-		b.WriteString(strings.Repeat(" ", col-x) + mark(" "))
+		b.WriteString(strings.Repeat(" ", col-x))
+		b.WriteString(mark(" "))
 	case col >= x:
-		b.WriteString(strings.Repeat(" ", col-x) + lipgloss.NewStyle().Reverse(true).Render(" "))
+		b.WriteString(strings.Repeat(" ", col-x))
+		b.WriteString(lipgloss.NewStyle().Reverse(true).Render(" "))
 	}
 	out[cursor.Y] = b.String()
 	return strings.Join(out, "\n")

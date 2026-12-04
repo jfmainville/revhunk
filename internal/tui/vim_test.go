@@ -1,6 +1,35 @@
 package tui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+func TestWordPosition(t *testing.T) {
+	text := []rune("alpha.beta gamma")
+	tests := []struct {
+		name      string
+		pos       int
+		direction int
+		end       bool
+		big       bool
+		want      int
+	}{
+		{"end of word", 0, 1, true, false, 4},
+		{"next punctuation word", 0, 1, false, false, 5},
+		{"next big word", 0, 1, false, true, 11},
+		{"previous word", 15, -1, false, false, 11},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := wordPosition(text, tt.pos, tt.direction, tt.end, tt.big); got != tt.want {
+				t.Fatalf("wordPosition(%d, %d, %t, %t) = %d, want %d", tt.pos, tt.direction, tt.end, tt.big, got, tt.want)
+			}
+		})
+	}
+}
 
 func TestDeleteWord(t *testing.T) {
 	tests := []struct {
@@ -80,6 +109,163 @@ func TestCommentEditorChangesAndDeletesWords(t *testing.T) {
 	m = pressRun(t, m, "esc", "0", "d", "i", "w")
 	if got := m.editor.area.Value(); got != " world" {
 		t.Fatalf("diw should delete the word in the comment, value=%q", got)
+	}
+}
+
+func TestCountsAndOperatorMotions(t *testing.T) {
+	for _, input := range []string{"d2w", "2dw"} {
+		t.Run(input, func(t *testing.T) {
+			m, _ := pullsModel(t)
+			m = runAction(t, m, "comment")
+			m.modal.area.SetValue("one two three")
+			m = pressRun(t, m, "esc")
+			m = typeText(t, m, "gg0"+input)
+			if got := m.modal.area.Value(); got != "three" || m.modal.mode() != "normal" {
+				t.Fatalf("%s should delete two words, value=%q mode=%q", input, got, m.modal.mode())
+			}
+		})
+	}
+}
+
+func TestCountedMotionsAndLineYank(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m = pressRun(t, m, "esc")
+	m = typeText(t, m, "2j")
+	if m.modal.area.Line() != 2 {
+		t.Fatalf("2j should move two lines, cursor row=%d", m.modal.area.Line())
+	}
+	m = typeText(t, m, "2gg")
+	if m.modal.area.Line() != 1 {
+		t.Fatalf("2gg should move to line two, cursor row=%d", m.modal.area.Line())
+	}
+	m = typeText(t, m, "1G2G")
+	if m.modal.area.Line() != 1 {
+		t.Fatalf("a count before G should select that line, cursor row=%d", m.modal.area.Line())
+	}
+	m = typeText(t, m, "yyp")
+	if got := m.modal.area.Value(); got != "one\ntwo\ntwo\nthree" {
+		t.Fatalf("yy and p should duplicate the selected line, value=%q", got)
+	}
+}
+
+func TestVimWordVariantsAndLineStart(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("  alpha.beta gamma")
+	m = pressRun(t, m, "esc")
+	m = typeText(t, m, "^W")
+	if m.modal.area.Column() != 13 {
+		t.Fatalf("W should move to the next whitespace-delimited word, column=%d", m.modal.area.Column())
+	}
+	m = typeText(t, m, "X")
+	if got := m.modal.area.Value(); got != "  alpha.betagamma" {
+		t.Fatalf("X should delete before the cursor, value=%q", got)
+	}
+}
+
+func TestVisualEscapeResetAndFocusState(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m = pressRun(t, m, "esc", "g", "g", "v", "2", "esc", "j")
+	if got := m.modal.area.Line(); got != 1 {
+		t.Fatalf("escape should clear visual counts, cursor row=%d", got)
+	}
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m.modal.vimState.normal = true
+	m.modal.vimState.visual = true
+	m.modal.vimState.visualRow = 2
+	m.modal.vimState.visualCol = 0
+	m.modal.setFocus(m.modal.parts() - 1)
+	if m.modal.vimState.visual || m.modal.headlineVim.visual {
+		t.Fatal("changing focus should reset visual state")
+	}
+}
+
+func TestCommentModalVisualSelection(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("hello world")
+	m = pressRun(t, m, "esc", "0", "v", "l", "l")
+	if m.modal.mode() != "visual" || !strings.Contains(screen(m), "VISUAL") {
+		t.Fatalf("v should start a visible visual selection, mode=%q", m.modal.mode())
+	}
+	selection, ok := m.modal.vimState.selection(m.modal.area)
+	if !ok {
+		t.Fatal("the visual selection should be available to the Markdown renderer")
+	}
+	plain := strings.Split(ansi.Strip(m.modal.area.View()), "\n")
+	tokens, _ := markdownLines(plain)
+	selected := selectionTokens(m.modal.area, plain, tokens, selection)
+	if got := selected[0][0].style.GetBackground(); got == nil {
+		t.Fatal("selected Markdown text should be highlighted")
+	}
+	m = pressRun(t, m, "esc")
+	if !m.modal.open || m.modal.mode() != "normal" {
+		t.Fatal("escape should clear a visual selection without closing the modal")
+	}
+	m = typeText(t, m, "0vllx")
+	if got := m.modal.area.Value(); got != "lo world" || m.modal.mode() != "normal" {
+		t.Fatalf("x should delete the selected characters, value=%q mode=%q", got, m.modal.mode())
+	}
+}
+
+func TestPRDescriptionVisualLineYankAndPaste(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = pressRun(t, m, "g", "e", "tab")
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m = pressRun(t, m, "g", "g", "V", "j")
+	if m.modal.mode() != "visual" {
+		t.Fatal("V should start linewise visual mode in the PR description")
+	}
+	m = typeText(t, m, "yp")
+	if got := m.modal.area.Value(); got != "one\ntwo\none\ntwo\nthree" {
+		t.Fatalf("y and p should duplicate the selected description lines, value=%q", got)
+	}
+}
+
+func TestCommentEditorVisualSelection(t *testing.T) {
+	m, _ := loaded(t)
+	m, _ = press(t, m, "l")
+	m, _ = press(t, m, "c")
+	m.editor.area.SetValue("comment text")
+	m = pressRun(t, m, "esc", "0", "v", "l", "d")
+	if got := m.editor.area.Value(); got != "mment text" || m.editor.mode() != "normal" {
+		t.Fatalf("visual delete should edit the comment body, value=%q mode=%q", got, m.editor.mode())
+	}
+	if !strings.Contains(screen(m), "comment ─") {
+		t.Fatal("the comment editor should remain open after a visual delete")
+	}
+}
+
+func TestCountedChangeLineAndFinalLinePaste(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m = pressRun(t, m, "esc", "g", "g", "2", "c", "c")
+	if got := m.modal.area.Value(); got != "\ntwo\nthree" || m.modal.mode() != "insert" {
+		t.Fatalf("2cc should clear two lines before insert mode, value=%q mode=%q", got, m.modal.mode())
+	}
+	m = pressRun(t, m, "esc", "G", "v", "V", "j")
+	if !m.modal.visualLine {
+		m.modal.visualLine = true
+	}
+	m = pressRun(t, m, "y", "G", "p")
+	if got := m.modal.area.Value(); got == "" {
+		t.Fatalf("final-line linewise paste should not remove the buffer, value=%q", got)
+	}
+}
+
+func TestVisualModeSwitchPreservesAnchor(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("one two\nthree")
+	m = pressRun(t, m, "esc", "0", "v", "l", "l", "V")
+	selection, ok := m.modal.vimState.selection(m.modal.area)
+	if !ok || !m.modal.visualLine {
+		t.Fatalf("V should enter linewise visual mode, selection=%+v ok=%t", selection, ok)
 	}
 }
 

@@ -1000,6 +1000,10 @@ func (m Model) updateEditor(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case is(key, k.ForceQuit):
 		return m, tea.Quit
+	case is(key, k.Cancel) && m.editor.visual:
+		m.editor.reset()
+		m.fitEditor()
+		return m, nil
 	case is(key, k.Cancel) && m.editor.normal:
 		m.editing = false
 		m.relayout()
@@ -1856,7 +1860,7 @@ func (m Model) editorLines() []string {
 	case m.editor.edit:
 		right += " · edit"
 	}
-	lines := append([]string{top}, strings.Split(markdownView(m.editor.area, m.editor.mode() == "insert"), "\n")...)
+	lines := append([]string{top}, strings.Split(markdownText(m.editor.area, m.editor.mode() == "insert", m.editor.vimState, true), "\n")...)
 	lines = append(lines, hints(list))
 	return commentBox(commentKinds[m.editor.kind], right, lines, m.diffWidth())
 }
@@ -2234,6 +2238,8 @@ func (m Model) diffLines() []string {
 func (m Model) modeChip() string {
 	name, c := "NORMAL", colorPrimary
 	switch {
+	case m.editing && m.editor.visual, m.modal.open && m.modal.visual:
+		name, c = "VISUAL", colorThread
 	case m.editing && !m.editor.normal, m.modal.open && !m.modal.normal:
 		name, c = "INSERT", colorAdd
 	case m.searching:
