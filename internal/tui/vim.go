@@ -22,11 +22,26 @@ type vimState struct {
 	operatorCount int
 	sequenceCount int
 	register      string
+	registerLine  bool
+	shared        *vimRegister
+	undo          []vimSnapshot
+	redo          []vimSnapshot
+	insertStart   *vimSnapshot
 	visual        bool
 	visualLine    bool
 	visualRow     int
 	visualCol     int
-	registerLine  bool
+}
+
+type vimRegister struct {
+	text string
+	line bool
+}
+
+type vimSnapshot struct {
+	text string
+	row  int
+	col  int
 }
 
 type vimSelection struct {
@@ -65,20 +80,116 @@ func (v vimState) selection(a textarea.Model) (vimSelection, bool) {
 }
 
 func (v *vimState) update(a *textarea.Model, msg tea.KeyPressMsg, k keyMap) tea.Cmd {
-	switch key := msg.String(); {
-	case v.normal:
+	before, mode := snapshotArea(a), v.mode()
+	key := msg.String()
+	if v.normal {
+		switch {
+		case is(key, k.Undo):
+			v.restoreArea(a, &v.undo, &v.redo)
+			return nil
+		case is(key, k.Redo):
+			v.restoreArea(a, &v.redo, &v.undo)
+			return nil
+		}
 		if v.visual {
 			v.visualKey(a, key, k)
 		} else {
 			v.normalKey(a, key, k)
 		}
 		*a, _ = a.Update(nil)
-		return nil
-	case is(key, k.NormalMode):
+	} else if is(key, k.NormalMode) {
 		v.normal, v.pending = true, ""
-		return nil
+	} else {
+		cmd := v.insertKey(a, msg, k)
+		v.record(before, snapshotArea(a), mode)
+		return cmd
 	}
-	return v.insertKey(a, msg, k)
+	v.record(before, snapshotArea(a), mode)
+	return nil
+}
+
+func snapshotArea(a *textarea.Model) vimSnapshot {
+	return vimSnapshot{text: a.Value(), row: a.Line(), col: a.Column()}
+}
+
+func snapshotField(f *textinput.Model) vimSnapshot {
+	return vimSnapshot{text: f.Value(), col: f.Position()}
+}
+
+func (v *vimState) record(before, after vimSnapshot, mode string) {
+	changed := before.text != after.text
+	if mode != "insert" && v.mode() == "insert" {
+		v.insertStart = &before
+		return
+	}
+	if mode == "insert" && v.mode() != "insert" {
+		start := before
+		if v.insertStart != nil {
+			start = *v.insertStart
+		}
+		v.insertStart = nil
+		if start.text != after.text {
+			v.pushUndo(start)
+		}
+		return
+	}
+	if mode == "insert" {
+		if v.insertStart == nil && changed {
+			v.insertStart = &before
+		}
+		return
+	}
+	if !changed {
+		return
+	}
+	v.pushUndo(before)
+}
+
+func (v *vimState) pushUndo(snapshot vimSnapshot) {
+	v.undo = append(v.undo, snapshot)
+	v.redo = nil
+}
+
+func (v *vimState) restoreArea(a *textarea.Model, from, to *[]vimSnapshot) {
+	if len(*from) == 0 {
+		return
+	}
+	current := snapshotArea(a)
+	last := len(*from) - 1
+	target := (*from)[last]
+	*from = (*from)[:last]
+	*to = append(*to, current)
+	a.SetValue(target.text)
+	placeCursor(a, min(target.row, a.LineCount()-1), target.col)
+	v.reset()
+}
+
+func (v *vimState) restoreField(f *textinput.Model, from, to *[]vimSnapshot) {
+	if len(*from) == 0 {
+		return
+	}
+	current := snapshotField(f)
+	last := len(*from) - 1
+	target := (*from)[last]
+	*from = (*from)[:last]
+	*to = append(*to, current)
+	f.SetValue(target.text)
+	f.SetCursor(target.col)
+	v.insertStart = nil
+}
+
+func (v *vimState) setRegister(text string, line bool) {
+	v.register, v.registerLine = text, line
+	if v.shared != nil {
+		v.shared.text, v.shared.line = text, line
+	}
+}
+
+func (v vimState) registerValue() (string, bool) {
+	if v.shared != nil {
+		return v.shared.text, v.shared.line
+	}
+	return v.register, v.registerLine
 }
 
 func (v *vimState) insertKey(a *textarea.Model, msg tea.KeyPressMsg, k keyMap) tea.Cmd {
@@ -223,12 +334,21 @@ func (v *vimState) fieldWord(f *textinput.Model, span wordSpan, change bool, cou
 }
 
 func (v *vimState) fieldKey(f *textinput.Model, msg tea.KeyPressMsg, k keyMap) tea.Cmd {
+	before, mode := snapshotField(f), v.mode()
 	key := msg.String()
 	if v.normal {
-		if v.readCount(key) {
+		switch {
+		case is(key, k.Undo):
+			v.restoreField(f, &v.undo, &v.redo)
+			return nil
+		case is(key, k.Redo):
+			v.restoreField(f, &v.redo, &v.undo)
 			return nil
 		}
-		v.fieldNormalKey(f, v.sequence(key), k)
+		if !v.readCount(key) {
+			v.fieldNormalKey(f, v.sequence(key), k)
+		}
+		v.record(before, snapshotField(f), mode)
 		return nil
 	}
 	leave := is(key, k.LeaveInsert) && v.pending == key
@@ -238,14 +358,17 @@ func (v *vimState) fieldKey(f *textinput.Model, msg tea.KeyPressMsg, k keyMap) t
 			*f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		}
 		v.normal = true
-		return nil
+	} else {
+		if is(key, k.LeaveInsert) {
+			v.pending = key
+		}
+		var cmd tea.Cmd
+		*f, cmd = f.Update(msg)
+		v.record(before, snapshotField(f), mode)
+		return cmd
 	}
-	if is(key, k.LeaveInsert) {
-		v.pending = key
-	}
-	var cmd tea.Cmd
-	*f, cmd = f.Update(msg)
-	return cmd
+	v.record(before, snapshotField(f), mode)
+	return nil
 }
 
 func (v *vimState) fieldNormalKey(f *textinput.Model, key string, k keyMap) {
@@ -323,16 +446,17 @@ func (v *vimState) fieldNormalKey(f *textinput.Model, key string, k keyMap) {
 	case is(key, k.Ops.ChangeWordEnd), is(key, k.Ops.DeleteWordEnd):
 		v.fieldWord(f, wordEnd, is(key, k.Ops.ChangeWordEnd), v.operatorRepeat(count))
 	case is(key, k.Ops.DeleteLine), is(key, k.Ops.ChangeLine):
-		v.register = f.Value()
+		v.setRegister(f.Value(), false)
 		f.SetValue("")
 		f.CursorStart()
 		v.normal = is(key, k.Ops.DeleteLine)
 		v.operatorCount = 0
 	case is(key, k.Ops.YankLine):
-		v.register = f.Value()
+		v.setRegister(f.Value(), false)
 		v.operatorCount = 0
 	case is(key, k.PasteAfter), is(key, k.PasteBefore):
-		insertFieldText(f, v.register, is(key, k.PasteBefore))
+		text, _ := v.registerValue()
+		insertFieldText(f, text, is(key, k.PasteBefore))
 	case key == "d" || key == "c" || key == "y":
 		v.pending = key
 	default:
@@ -369,8 +493,7 @@ func (v *vimState) normalKey(a *textarea.Model, key string, k keyMap) {
 	case is(seq, k.Delete), is(seq, k.Ops.DeleteLine), is(seq, k.Ops.ChangeLine), is(seq, k.Ops.YankLine):
 		row := a.Line()
 		if is(seq, k.Ops.YankLine) {
-			v.register = strings.Join(lines[row:min(row+operatorCount, len(lines))], "\n") + "\n"
-			v.registerLine = true
+			v.setRegister(strings.Join(lines[row:min(row+operatorCount, len(lines))], "\n")+"\n", true)
 		} else if is(seq, k.Ops.ChangeLine) {
 			end := min(row+operatorCount, len(lines))
 			for i := row; i < end; i++ {
@@ -381,8 +504,7 @@ func (v *vimState) normalKey(a *textarea.Model, key string, k keyMap) {
 			v.normal = false
 		} else {
 			end := min(row+operatorCount, len(lines))
-			v.register = strings.Join(lines[row:end], "\n")
-			v.register += "\n"
+			v.setRegister(strings.Join(lines[row:end], "\n")+"\n", true)
 			lines = append(lines[:row], lines[end:]...)
 			if len(lines) == 0 {
 				lines = []string{""}
@@ -496,7 +618,8 @@ func (v *vimState) normalKey(a *textarea.Model, key string, k keyMap) {
 		a.CursorUp()
 		v.normal = false
 	case is(key, k.PasteAfter), is(key, k.PasteBefore):
-		insertAreaTextWithMode(a, v.register, v.registerLine, is(key, k.PasteBefore))
+		text, line := v.registerValue()
+		insertAreaTextWithMode(a, text, line, is(key, k.PasteBefore))
 	default:
 		if k.pendingOp(key) {
 			v.pending = key
@@ -546,14 +669,14 @@ func (v *vimState) applyVisual(a *textarea.Model, yank, change bool) {
 	}
 	from, to := selectionOffsets(a.Value(), selection)
 	text := []rune(a.Value())
-	v.register = string(text[from:to])
+	register := string(text[from:to])
 	if selection.linewise {
-		v.registerLine = true
 		if to < len(text) || to == len(text) && strings.HasSuffix(string(text), "\n") {
-			v.register = strings.TrimSuffix(v.register, "\n") + "\n"
+			register = strings.TrimSuffix(register, "\n") + "\n"
 		}
+		v.setRegister(register, true)
 	} else {
-		v.registerLine = false
+		v.setRegister(register, false)
 	}
 	if !yank {
 		text = slices.Concat(text[:from], text[to:])

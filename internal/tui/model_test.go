@@ -132,6 +132,7 @@ var specialKeys = map[string]tea.KeyPressMsg{
 	"ctrl+s":    {Code: 's', Mod: tea.ModCtrl},
 	"ctrl+n":    {Code: 'n', Mod: tea.ModCtrl},
 	"ctrl+p":    {Code: 'p', Mod: tea.ModCtrl},
+	"ctrl+r":    {Code: 'r', Mod: tea.ModCtrl},
 	"backspace": {Code: tea.KeyBackspace},
 	"space":     {Code: tea.KeySpace, Text: " "},
 }
