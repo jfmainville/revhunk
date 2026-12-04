@@ -291,6 +291,19 @@ func TestUndoAndRedoCommentText(t *testing.T) {
 	}
 }
 
+func TestUndoClearsVisualSelectionAfterRestoringShorterText(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("one")
+	m = pressRun(t, m, "esc", "o")
+	m = typeText(t, m, "two")
+	m = pressRun(t, m, "esc", "v", "u")
+	if got := m.modal.area.Value(); got != "one" || m.modal.vimState.visual {
+		t.Fatalf("undo should restore the text and clear visual mode, value=%q visual=%t", got, m.modal.vimState.visual)
+	}
+	_ = screen(m)
+}
+
 func TestUndoAndRedoURLField(t *testing.T) {
 	m, _ := pullsModel(t)
 	m = pressRun(t, m, "g", "u")

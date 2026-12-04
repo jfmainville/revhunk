@@ -161,7 +161,7 @@ func (v *vimState) restoreArea(a *textarea.Model, from, to *[]vimSnapshot) {
 	*to = append(*to, current)
 	a.SetValue(target.text)
 	placeCursor(a, min(target.row, a.LineCount()-1), target.col)
-	v.insertStart = nil
+	v.reset()
 }
 
 func (v *vimState) restoreField(f *textinput.Model, from, to *[]vimSnapshot) {
