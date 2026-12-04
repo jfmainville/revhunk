@@ -1001,7 +1001,7 @@ func (m Model) updateEditor(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case is(key, k.ForceQuit):
 		return m, tea.Quit
 	case is(key, k.Cancel) && m.editor.visual:
-		m.editor.visual, m.editor.visualLine, m.editor.pending = false, false, ""
+		m.editor.reset()
 		m.fitEditor()
 		return m, nil
 	case is(key, k.Cancel) && m.editor.normal:

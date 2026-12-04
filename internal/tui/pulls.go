@@ -113,21 +113,22 @@ const (
 )
 
 type modalState struct {
-	open     bool
-	kind     modalKind
-	title    string
-	warning  string
-	pr       review.PullRequest
-	thread   review.Thread
-	note     review.Note
-	labels   []string
-	fields   []textinput.Model
-	area     textarea.Model
-	headline textarea.Model
-	hasArea  bool
-	titled   bool
-	drops    []drop
-	focus    int
+	open        bool
+	kind        modalKind
+	title       string
+	warning     string
+	pr          review.PullRequest
+	thread      review.Thread
+	note        review.Note
+	labels      []string
+	fields      []textinput.Model
+	area        textarea.Model
+	headline    textarea.Model
+	headlineVim vimState
+	hasArea     bool
+	titled      bool
+	drops       []drop
+	focus       int
 	vimState
 	expanded bool
 	options  []string
@@ -749,6 +750,9 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 	}
 	m.modal = d
 	m.modal.normal = kind == modalEdit || kind == modalCreate || kind == modalMerge
+	if d.titled {
+		m.modal.headlineVim.normal = true
+	}
 	focus := 0
 	if kind == modalEdit {
 		focus = len(d.drops)
@@ -1187,6 +1191,7 @@ func (d *modalState) dropdown() bool {
 
 func (d *modalState) setFocus(i int) tea.Cmd {
 	d.focus, d.expanded = i, false
+	d.resetTextVisual()
 	for j := range d.fields {
 		d.fields[j].Blur()
 	}
@@ -1205,19 +1210,40 @@ func (d *modalState) setFocus(i int) tea.Cmd {
 	return nil
 }
 
+func (d *modalState) resetTextVisual() {
+	d.vimState.pending = ""
+	d.vimState.count = 0
+	d.vimState.operatorCount = 0
+	d.vimState.sequenceCount = 0
+	d.vimState.visual = false
+	d.vimState.visualLine = false
+	d.headlineVim.pending = ""
+	d.headlineVim.count = 0
+	d.headlineVim.operatorCount = 0
+	d.headlineVim.sequenceCount = 0
+	d.headlineVim.visual = false
+	d.headlineVim.visualLine = false
+}
+
 func (m Model) updateModal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key, k := msg.String(), m.keys
 	var cmd tea.Cmd
 	switch d := &m.modal; {
 	case is(key, k.ForceQuit):
 		return m, tea.Quit
-	case is(key, k.Cancel) && d.visual:
-		d.visual, d.visualLine, d.pending = false, false, ""
+	case (is(key, k.Cancel) && d.vimState.visual) || (is(key, k.Cancel) && d.onHeadline() && d.headlineVim.visual):
+		if d.onHeadline() {
+			d.headlineVim.reset()
+			d.headlineVim.normal = true
+		} else {
+			d.vimState.reset()
+			d.vimState.normal = true
+		}
 	case is(key, k.Cancel) && d.expanded:
 		d.expanded = false
 	case is(key, k.Cancel) && !d.normal && (d.kind == modalActions || d.picker()):
 		d.listKey(key, k, 0)
-	case is(key, k.Cancel) && (d.normal || d.text() == nil && d.kind != modalURL):
+	case is(key, k.Cancel) && (d.mode() == "normal" || d.text() == nil && d.kind != modalURL):
 		m.modal = modalState{}
 	case d.kind == modalActions:
 		return m.updateActions(msg)
@@ -1252,7 +1278,11 @@ func (m Model) updateModal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case d.field() >= 0:
 		cmd = d.fieldKey(&d.fields[d.field()], msg, k)
 	case d.text() != nil:
-		cmd = d.update(d.text(), msg, k)
+		if d.onHeadline() {
+			cmd = d.headlineVim.update(d.text(), msg, k)
+		} else {
+			cmd = d.vimState.update(d.text(), msg, k)
+		}
 		d.oneLineTitle()
 	}
 	return m, cmd
@@ -1302,6 +1332,9 @@ func (d *modalState) mode() string {
 	}
 	if d.text() == nil {
 		return ""
+	}
+	if d.onHeadline() {
+		return d.headlineVim.mode()
 	}
 	return d.vimState.mode()
 }
@@ -1917,7 +1950,7 @@ func (m Model) renderModal(background string) string {
 			}
 			return " " + style.Render(fmt.Sprintf("%-*s", gutter-1, name))
 		}
-		lines = append(lines, label("title", d.onHeadline())+markdownText(d.headline, d.onHeadline() && d.mode() == "insert", d.vimState, d.onHeadline()), "")
+		lines = append(lines, label("title", d.onHeadline())+markdownText(d.headline, d.onHeadline() && d.mode() == "insert", d.headlineVim, d.onHeadline()), "")
 		for i, l := range strings.Split(markdownText(d.area, d.onArea() && d.mode() == "insert", d.vimState, d.onArea()), "\n") {
 			name := ""
 			if i == 0 {

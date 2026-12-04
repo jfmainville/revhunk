@@ -26,6 +26,7 @@ type vimState struct {
 	visualLine    bool
 	visualRow     int
 	visualCol     int
+	registerLine  bool
 }
 
 type vimSelection struct {
@@ -127,6 +128,15 @@ func (v *vimState) operatorRepeat(count int) int {
 	repeat := max(v.operatorCount, 1) * count
 	v.operatorCount = 0
 	return repeat
+}
+
+func (v *vimState) reset() {
+	v.pending = ""
+	v.count = 0
+	v.operatorCount = 0
+	v.sequenceCount = 0
+	v.visual = false
+	v.visualLine = false
 }
 
 func placeCursor(a *textarea.Model, row, col int) {
@@ -360,17 +370,19 @@ func (v *vimState) normalKey(a *textarea.Model, key string, k keyMap) {
 		row := a.Line()
 		if is(seq, k.Ops.YankLine) {
 			v.register = strings.Join(lines[row:min(row+operatorCount, len(lines))], "\n") + "\n"
+			v.registerLine = true
 		} else if is(seq, k.Ops.ChangeLine) {
-			lines[row] = ""
+			end := min(row+operatorCount, len(lines))
+			for i := row; i < end; i++ {
+				lines[i] = ""
+			}
 			a.SetValue(strings.Join(lines, "\n"))
 			placeCursor(a, row, 0)
 			v.normal = false
 		} else {
 			end := min(row+operatorCount, len(lines))
 			v.register = strings.Join(lines[row:end], "\n")
-			if end < len(lines) {
-				v.register += "\n"
-			}
+			v.register += "\n"
 			lines = append(lines[:row], lines[end:]...)
 			if len(lines) == 0 {
 				lines = []string{""}
@@ -484,7 +496,7 @@ func (v *vimState) normalKey(a *textarea.Model, key string, k keyMap) {
 		a.CursorUp()
 		v.normal = false
 	case is(key, k.PasteAfter), is(key, k.PasteBefore):
-		insertAreaText(a, v.register, is(key, k.PasteBefore))
+		insertAreaTextWithMode(a, v.register, v.registerLine, is(key, k.PasteBefore))
 	default:
 		if k.pendingOp(key) {
 			v.pending = key
@@ -504,8 +516,7 @@ func (v *vimState) visualKey(a *textarea.Model, key string, k keyMap) {
 		v.visual, v.visualLine, v.pending = false, false, ""
 		return
 	case is(key, k.VisualLine):
-		v.visualLine = !v.visualLine
-		v.visualRow, v.visualCol = a.Line(), a.Column()
+		v.visualLine = true
 		return
 	case key == "d", is(key, k.DeleteUnder):
 		v.applyVisual(a, false, false)
@@ -517,7 +528,7 @@ func (v *vimState) visualKey(a *textarea.Model, key string, k keyMap) {
 		v.applyVisual(a, false, true)
 		return
 	case is(key, k.Cancel):
-		v.visual = false
+		v.reset()
 		return
 	case is(key, k.Insert), is(key, k.Append), is(key, k.InsertStart), is(key, k.AppendEnd):
 		v.visual = false
@@ -536,6 +547,14 @@ func (v *vimState) applyVisual(a *textarea.Model, yank, change bool) {
 	from, to := selectionOffsets(a.Value(), selection)
 	text := []rune(a.Value())
 	v.register = string(text[from:to])
+	if selection.linewise {
+		v.registerLine = true
+		if to < len(text) || to == len(text) && strings.HasSuffix(string(text), "\n") {
+			v.register = strings.TrimSuffix(v.register, "\n") + "\n"
+		}
+	} else {
+		v.registerLine = false
+	}
 	if !yank {
 		text = slices.Concat(text[:from], text[to:])
 		a.SetValue(string(text))
@@ -669,13 +688,13 @@ func insertFieldText(f *textinput.Model, text string, before bool) {
 	f.SetCursor(pos + len([]rune(text)))
 }
 
-func insertAreaText(a *textarea.Model, text string, before bool) {
+func insertAreaTextWithMode(a *textarea.Model, text string, linewise, before bool) {
 	if text == "" {
 		return
 	}
 	lines := strings.Split(a.Value(), "\n")
 	row := a.Line()
-	if strings.HasSuffix(text, "\n") {
+	if linewise {
 		text = strings.TrimSuffix(text, "\n")
 		parts := strings.Split(text, "\n")
 		at := row

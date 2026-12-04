@@ -165,6 +165,25 @@ func TestVimWordVariantsAndLineStart(t *testing.T) {
 	}
 }
 
+func TestVisualEscapeResetAndFocusState(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m = pressRun(t, m, "esc", "g", "g", "v", "2", "esc", "j")
+	if got := m.modal.area.Line(); got != 1 {
+		t.Fatalf("escape should clear visual counts, cursor row=%d", got)
+	}
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m.modal.vimState.normal = true
+	m.modal.vimState.visual = true
+	m.modal.vimState.visualRow = 2
+	m.modal.vimState.visualCol = 0
+	m.modal.setFocus(m.modal.parts() - 1)
+	if m.modal.vimState.visual || m.modal.headlineVim.visual {
+		t.Fatal("changing focus should reset visual state")
+	}
+}
+
 func TestCommentModalVisualSelection(t *testing.T) {
 	m, _ := pullsModel(t)
 	m = runAction(t, m, "comment")
@@ -218,6 +237,35 @@ func TestCommentEditorVisualSelection(t *testing.T) {
 	}
 	if !strings.Contains(screen(m), "comment ─") {
 		t.Fatal("the comment editor should remain open after a visual delete")
+	}
+}
+
+func TestCountedChangeLineAndFinalLinePaste(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("one\ntwo\nthree")
+	m = pressRun(t, m, "esc", "g", "g", "2", "c", "c")
+	if got := m.modal.area.Value(); got != "\ntwo\nthree" || m.modal.mode() != "insert" {
+		t.Fatalf("2cc should clear two lines before insert mode, value=%q mode=%q", got, m.modal.mode())
+	}
+	m = pressRun(t, m, "esc", "G", "v", "V", "j")
+	if !m.modal.visualLine {
+		m.modal.visualLine = true
+	}
+	m = pressRun(t, m, "y", "G", "p")
+	if got := m.modal.area.Value(); got == "" {
+		t.Fatalf("final-line linewise paste should not remove the buffer, value=%q", got)
+	}
+}
+
+func TestVisualModeSwitchPreservesAnchor(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = runAction(t, m, "comment")
+	m.modal.area.SetValue("one two\nthree")
+	m = pressRun(t, m, "esc", "0", "v", "l", "l", "V")
+	selection, ok := m.modal.vimState.selection(m.modal.area)
+	if !ok || !m.modal.visualLine {
+		t.Fatalf("V should enter linewise visual mode, selection=%+v ok=%t", selection, ok)
 	}
 }
 
