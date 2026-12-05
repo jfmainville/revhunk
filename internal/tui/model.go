@@ -2114,14 +2114,19 @@ func (m Model) diffHeight() int {
 	return max(m.panesHeight()-2, 0)
 }
 
-const commitsMax = 18
+const (
+	commitsMin = 10
+	commitsMax = 18
+)
 
 func (m Model) commitsHeight() int {
 	limit := max(m.panesHeight()-3, 1)
 	if m.commitPaneHeight > 0 {
 		return min(max(m.commitPaneHeight, min(3, limit)), limit)
 	}
-	return min(len(m.commitChoices())+2, max(min(m.panesHeight()/2, commitsMax), min(3, limit)), limit)
+	defaultHeight := max(min(m.panesHeight()/3, commitsMax), min(commitsMin, limit))
+	neededHeight := max(len(m.commitChoices())+2, min(commitsMin, limit))
+	return min(neededHeight, defaultHeight, limit)
 }
 
 func (m Model) View() tea.View {
@@ -2253,15 +2258,13 @@ func (m Model) rangeLabel() string {
 }
 
 func (m Model) filesCounter() string {
-	if len(m.files) == 0 {
-		return "0/0"
-	}
 	additions, deletions := 0, 0
 	for _, f := range m.files {
 		additions += f.Additions
 		deletions += f.Deletions
 	}
-	return counts(additions, deletions, lipgloss.NewStyle()) + dimStyle.Render(fmt.Sprintf(" · %d/%d", m.fileCursor+1, len(m.files)))
+	selection := fmt.Sprintf(" · %d/%d", min(m.fileCursor+1, len(m.files)), len(m.files))
+	return "Σ " + counts(additions, deletions, lipgloss.NewStyle()) + dimStyle.Render(selection)
 }
 
 func (m Model) commitLines() []string {

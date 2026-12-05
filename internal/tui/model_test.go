@@ -1901,7 +1901,7 @@ func TestDiffFileNamesUseTheAccentColor(t *testing.T) {
 func TestExplorerShowsLineCounts(t *testing.T) {
 	m, _ := loaded(t)
 	out := screen(m)
-	for _, want := range []string{"file explorer ──", "+4 -1 · 1/3", "A README.md              +2 -0", "M main.go              +2 -1", "M img.png                +0 -0"} {
+	for _, want := range []string{"file explorer ──", "Σ +4 -1 · 1/3", "A README.md              +2 -0", "M main.go              +2 -1", "M img.png                +0 -0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("explorer missing %q:\n%s", want, out)
 		}
@@ -2783,8 +2783,8 @@ func TestCommitsPaneStaysShortAndScrolls(t *testing.T) {
 	if out := screen(m); !strings.Contains(out, "commit 19") || strings.Contains(out, "commit 00") {
 		t.Fatalf("moving down the commits should scroll the pane:\n%s", out)
 	}
-	if few := update(t, newModel(t, sample, &fakeStore{viewed: map[string]string{}}), tea.WindowSizeMsg{Width: 120, Height: 80}); few.commitsHeight() != len(sample.commits)+3 {
-		t.Fatal("a few commits should only take the rows they need")
+	if few := update(t, newModel(t, sample, &fakeStore{viewed: map[string]string{}}), tea.WindowSizeMsg{Width: 120, Height: 80}); few.commitsHeight() <= len(sample.commits)+3 {
+		t.Fatal("the default commit history pane should reserve extra height")
 	}
 }
 
