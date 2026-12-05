@@ -298,7 +298,7 @@ func renderFileHeader(f review.File, viewed, collapsed, cursor bool, width int) 
 	if cursor {
 		bar = base.Foreground(colorPrimary).Render("▌")
 	}
-	left := bar + base.Foreground(colorDim).Render(arrow+" ") + statusStyle(f.Status).Inherit(base).Render(statusLetter(f.Status)) + base.Foreground(colorForeground).Bold(true).Render("  "+f.Path)
+	left := bar + base.Foreground(colorDim).Render(arrow+" ") + statusStyle(f.Status).Inherit(base).Render(statusLetter(f.Status)) + base.Foreground(colorPrimary).Bold(true).Render("  "+f.Path)
 	right := counts(f.Additions, f.Deletions, base) + base.Foreground(colorDim).Render("   "+state+" ")
 	gap := width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {

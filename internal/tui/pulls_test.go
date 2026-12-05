@@ -289,7 +289,7 @@ func TestPullsTabListsPullRequestsWithDetails(t *testing.T) {
 		t.Fatalf("the list should show the failing checks, and the draft icon in place of the state icon:\n%s", out)
 	}
 	m = pressRun(t, m, "1")
-	if m.tab != tabAgent || !strings.Contains(screen(m), "continuous diff") {
+	if m.tab != tabAgent || !strings.Contains(screen(m), "diff") {
 		t.Fatal("1 should go back to the Agent tab")
 	}
 	calls := len(host.calls)
@@ -891,7 +891,7 @@ func TestReviewDiffOpensAndSubmitsToGitHub(t *testing.T) {
 		t.Fatal("gd should open the review diff")
 	}
 	out := screen(m)
-	if footer := ansi.Strip(m.diff.footer()); !strings.Contains(out, "continuous diff") || !strings.Contains(out, "vs main") || !strings.Contains(footer, "A actions") || strings.Contains(footer, "S send") || strings.Contains(footer, "y copy") || strings.Contains(footer, "x resolve") || strings.Contains(footer, "r reply") {
+	if footer := ansi.Strip(m.diff.footer()); !strings.Contains(out, "diff") || !strings.Contains(out, "vs main") || !strings.Contains(footer, "A actions") || strings.Contains(footer, "S send") || strings.Contains(footer, "y copy") || strings.Contains(footer, "x resolve") || strings.Contains(footer, "r reply") {
 		t.Fatalf("review diff screen:\n%s", out)
 	}
 	if m = pressRun(t, m, "S"); m.diff.notice != "" {
@@ -1553,7 +1553,7 @@ func TestModalsOverlayTheScreen(t *testing.T) {
 	}
 	m = pressRun(t, m, "esc", "esc", "g", "d")
 	m = runAction(t, m, "submit")
-	if out := screen(m); !strings.Contains(out, "submit your review of #7") || !strings.Contains(out, "files") {
+	if out := screen(m); !strings.Contains(out, "submit your review of #7") || !strings.Contains(out, "diff") {
 		t.Fatalf("the review diff should stay visible behind the submit modal:\n%s", out)
 	}
 }

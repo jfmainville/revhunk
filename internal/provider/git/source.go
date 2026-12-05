@@ -34,7 +34,7 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 func (s Source) Commits(ctx context.Context) ([]review.Commit, error) {
-	out, err := run(ctx, s.Dir, "log", "--reverse", "--format=%H%x1f%s%x1f%an%x1f%aI%x1f%b%x1e", s.Base+"..HEAD")
+	out, err := run(ctx, s.Dir, "log", "--format=%H%x1f%s%x1f%an%x1f%aI%x1f%b%x1e", s.Base+"..HEAD")
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,15 @@ func (s Source) Files(ctx context.Context, commit string) ([]review.File, error)
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(ctx, s.Dir, "diff", "--no-color", "--no-ext-diff", "-M", strings.TrimSpace(base))
+	return s.filesSince(ctx, strings.TrimSpace(base))
+}
+
+func (s Source) UncommittedFiles(ctx context.Context) ([]review.File, error) {
+	return s.filesSince(ctx, "HEAD")
+}
+
+func (s Source) filesSince(ctx context.Context, base string) ([]review.File, error) {
+	out, err := run(ctx, s.Dir, "diff", "--no-color", "--no-ext-diff", "-M", base)
 	if err != nil {
 		return nil, err
 	}

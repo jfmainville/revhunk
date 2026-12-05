@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/jfmainville/revunk/internal/review"
 )
@@ -35,7 +37,13 @@ func files(in []apiFile) []review.File {
 func (s Source) Commits(ctx context.Context) ([]review.Commit, error) {
 	found, err := apiList[struct {
 		SHA    string
-		Commit struct{ Message string }
+		Commit struct {
+			Message string
+			Author  struct {
+				Name string
+				Date time.Time
+			}
+		}
 	}](ctx, s.Client, fmt.Sprintf("repos/%s/pulls/%d/commits?per_page=100", s.Repo, s.Number))
 	if err != nil {
 		return nil, err
@@ -43,9 +51,14 @@ func (s Source) Commits(ctx context.Context) ([]review.Commit, error) {
 	commits := make([]review.Commit, len(found))
 	for i, c := range found {
 		subject, _, _ := strings.Cut(c.Commit.Message, "\n")
-		commits[i] = review.Commit{SHA: c.SHA, Subject: subject}
+		commits[i] = review.Commit{SHA: c.SHA, Subject: subject, Author: c.Commit.Author.Name, Date: c.Commit.Author.Date}
 	}
+	slices.Reverse(commits)
 	return commits, nil
+}
+
+func (s Source) UncommittedFiles(context.Context) ([]review.File, error) {
+	return nil, nil
 }
 
 func (s Source) Files(ctx context.Context, commit string) ([]review.File, error) {

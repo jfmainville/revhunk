@@ -100,6 +100,10 @@ type keyMap struct {
 	WindowDown    key.Binding
 	WindowUp      key.Binding
 	WindowRight   key.Binding
+	ResizeWide    key.Binding
+	ResizeNarrow  key.Binding
+	ResizeTaller  key.Binding
+	ResizeShorter key.Binding
 }
 
 // operatorKeys stay out of the global sequences so c and d remain single keys outside text boxes.
@@ -216,10 +220,14 @@ func defaultKeys(leader string) keyMap {
 			ChangeLine:    bind("c c"),
 			YankLine:      bind("y y"),
 		},
-		WindowLeft:  bind("ctrl+w h"),
-		WindowDown:  bind("ctrl+w j"),
-		WindowUp:    bind("ctrl+w k"),
-		WindowRight: bind("ctrl+w l"),
+		WindowLeft:    bind("ctrl+w h"),
+		WindowDown:    bind("ctrl+w j"),
+		WindowUp:      bind("ctrl+w k"),
+		WindowRight:   bind("ctrl+w l"),
+		ResizeWide:    bind("ctrl+w >"),
+		ResizeNarrow:  bind("ctrl+w <"),
+		ResizeTaller:  bind("ctrl+w +"),
+		ResizeShorter: bind("ctrl+w -"),
 	}
 }
 
@@ -348,6 +356,8 @@ func (k keyMap) helpSections() []helpSection {
 	return []helpSection{
 		{"move", []hint{
 			{desc: "pane to the left / below / above / right", keys: []key.Binding{k.WindowLeft, k.WindowDown, k.WindowUp, k.WindowRight}},
+			{desc: "resize the pane left / right / taller / shorter", keys: []key.Binding{k.ResizeNarrow, k.ResizeWide, k.ResizeTaller, k.ResizeShorter}},
+			{desc: "drag a pane border to resize", label: "mouse"},
 			{desc: "down / up", keys: []key.Binding{k.Down, k.Up}},
 			{desc: "top / bottom", keys: []key.Binding{k.Top, k.Bottom}},
 			{desc: "half page", keys: []key.Binding{k.HalfDown, k.HalfUp}},
@@ -369,7 +379,7 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "resolve or reopen comment, resolved ones only show in the comments pane", keys: []key.Binding{k.Resolve}},
 			{desc: "reply to the agent's answer, sent with the thread by the next send", keys: []key.Binding{k.Reply}},
 			{desc: "show or hide the comments pane", keys: []key.Binding{k.Comments}},
-			{desc: "show or hide the commits and files panes", keys: []key.Binding{k.Explorer}},
+			{desc: "show or hide the commit history and file explorer panes", keys: []key.Binding{k.Explorer}},
 			{desc: "delete every comment", keys: []key.Binding{k.DeleteAll}},
 			{desc: "details of the selected commit: author, message, changed files", keys: []key.Binding{k.CommitInfo}},
 			{desc: "mark file viewed until it changes", keys: []key.Binding{k.Viewed}},

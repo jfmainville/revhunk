@@ -44,6 +44,43 @@ func TestCommitInfoShowsMetadataMessageAndFiles(t *testing.T) {
 	}
 }
 
+func TestCommitInfoNavigationChangesTheSelectedCommit(t *testing.T) {
+	source := fakeSource{
+		commits: []review.Commit{{SHA: "2222222bbbb", Subject: "newest"}, {SHA: "1111111aaaa", Subject: "older"}},
+		files:   map[string][]review.File{"2222222bbbb": nil, "1111111aaaa": nil},
+	}
+	m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+	m = selectFirstCommit(t, m)
+	m, _ = press(t, m, "K")
+	m, cmd := press(t, m, "j")
+	m = run(t, m, cmd)
+	if !m.commitInfo || m.commit != 2 || !strings.Contains(screen(m), "1111111aaaa") {
+		t.Fatalf("down should select the older commit details:\n%s", screen(m))
+	}
+	m, cmd = press(t, m, "k")
+	m = run(t, m, cmd)
+	if !m.commitInfo || m.commit != 1 || !strings.Contains(screen(m), "2222222bbbb") {
+		t.Fatalf("up should select the newer commit details:\n%s", screen(m))
+	}
+}
+
+func TestRelativeDateShowsReadableAges(t *testing.T) {
+	clock, old := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), now
+	now = func() time.Time { return clock }
+	defer func() { now = old }()
+
+	for date, want := range map[time.Time]string{
+		clock.Add(-30 * time.Second): "just now",
+		clock.Add(-2 * time.Hour):    "2 hours ago",
+		clock.Add(24 * time.Hour):    "in the future",
+		{}:                           "unknown",
+	} {
+		if got := relativeDate(date); got != want {
+			t.Errorf("relativeDate(%v) = %q, want %q", date, got, want)
+		}
+	}
+}
+
 func TestCommitInfoNeedsASelectedCommit(t *testing.T) {
 	m, _ := loaded(t)
 	m, _ = press(t, m, "K")

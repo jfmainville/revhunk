@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
@@ -29,6 +30,9 @@ type fakeSource struct {
 func (f fakeSource) Commits(context.Context) ([]review.Commit, error) { return f.commits, f.err }
 func (f fakeSource) Files(_ context.Context, commit string) ([]review.File, error) {
 	return f.files[commit], f.err
+}
+func (f fakeSource) UncommittedFiles(context.Context) ([]review.File, error) {
+	return f.files["uncommitted"], f.err
 }
 
 type fakeStore struct {
@@ -84,7 +88,7 @@ func (s *fakeStore) DeleteComments(_ context.Context, _ string, ids []string) er
 }
 
 var sample = fakeSource{
-	commits: []review.Commit{{SHA: "1111111aaaa", Subject: "add readme"}, {SHA: "2222222bbbb", Subject: "rework main"}},
+	commits: []review.Commit{{SHA: "2222222bbbb", Subject: "rework main"}, {SHA: "1111111aaaa", Subject: "add readme"}},
 	files: map[string][]review.File{
 		"": {
 			{Path: "README.md", Status: review.StatusAdded, Additions: 2, Patch: "@@ -0,0 +1,2 @@\n+# Title\n+text"},
@@ -187,7 +191,7 @@ func TestLoadedScreenMatchesDesignLayout(t *testing.T) {
 	m, _ := loaded(t)
 	out := screen(m)
 
-	for _, want := range []string{"Agent", "commits", "all changes", "1111111 add readme", "files", "a/", "M main.go", "continuous diff", "vs main", "A  README.md", "+2 -0", "unseen", "@@ -1,3 +1,4 @@", "no textual changes", "NORMAL", " feature", "0 comments · 0/3 viewed"} {
+	for _, want := range []string{"Agent", "commit history", "all changes", "1111111 add readme", "file explorer", "a/", "M main.go", "diff", "vs main", "A  README.md", "+2 -0", "unseen", "@@ -1,3 +1,4 @@", "no textual changes", "NORMAL", " feature", "0 comments · 0/3 viewed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("screen missing %q", want)
 		}
@@ -211,6 +215,55 @@ func TestViewFitsTerminalAfterResize(t *testing.T) {
 		if w := lipgloss.Width(out); w > size.Width {
 			t.Errorf("%dx%d: view width %d overflows", size.Width, size.Height, w)
 		}
+	}
+}
+
+func TestPanesCanBeResizedWithoutOverflow(t *testing.T) {
+	m, _ := loaded(t)
+	initialWidth := m.leftWidth()
+	m.focus = focusFiles
+	m, _ = press(t, m, "ctrl+w", ">")
+	if m.leftWidth() != initialWidth+4 {
+		t.Fatalf("wide should widen the explorer, got %d from %d", m.leftWidth(), initialWidth)
+	}
+	initialHeight := m.commitsHeight()
+	m.focus = focusCommits
+	m, _ = press(t, m, "ctrl+w", "+")
+	if m.commitsHeight() != initialHeight+2 {
+		t.Fatalf("taller should grow commit history, got %d from %d", m.commitsHeight(), initialHeight)
+	}
+	for _, size := range []tea.WindowSizeMsg{{Width: 120, Height: 40}, {Width: 50, Height: 12}} {
+		m = update(t, m, size)
+		out := m.render()
+		if lipgloss.Width(out) > size.Width || lipgloss.Height(out) != size.Height {
+			t.Fatalf("resized %dx%d pane layout overflows: %dx%d", size.Width, size.Height, lipgloss.Width(out), lipgloss.Height(out))
+		}
+	}
+}
+
+func TestMouseCanResizePaneDividers(t *testing.T) {
+	m, _ := loaded(t)
+	width := m.leftWidth()
+	m = update(t, m, tea.MouseClickMsg{X: width - 1, Y: 5, Button: tea.MouseLeft})
+	if m.resizeAxis != resizeColumns {
+		t.Fatal("clicking the explorer divider should start a horizontal resize")
+	}
+	m = update(t, m, tea.MouseMotionMsg{X: width + 6, Y: 5, Button: tea.MouseLeft})
+	m = update(t, m, tea.MouseReleaseMsg{X: width + 6, Y: 5, Button: tea.MouseLeft})
+	if m.leftWidth() != width+7 || m.resizeAxis != resizeNone {
+		t.Fatalf("horizontal drag set explorer width to %d, want %d", m.leftWidth(), width+7)
+	}
+
+	commitHeight := m.commitsHeight()
+	dividerY := m.panesHeight() - commitHeight
+	m = update(t, m, tea.MouseClickMsg{X: 5, Y: dividerY, Button: tea.MouseLeft})
+	if m.resizeAxis != resizeRows {
+		t.Fatal("clicking the file/commit divider should start a vertical resize")
+	}
+	m = update(t, m, tea.MouseMotionMsg{X: 5, Y: dividerY - 4, Button: tea.MouseLeft})
+	m = update(t, m, tea.MouseReleaseMsg{X: 5, Y: dividerY - 4, Button: tea.MouseLeft})
+	if m.commitsHeight() != commitHeight+4 || m.resizeAxis != resizeNone {
+		t.Fatalf("vertical drag set commit height to %d, want %d", m.commitsHeight(), commitHeight+4)
 	}
 }
 
@@ -764,25 +817,22 @@ func TestCommitSelectionLoadsCommitFiles(t *testing.T) {
 	m, _ = press(t, m, "tab", "tab")
 
 	m, cmd := press(t, m, "j")
-	stale := cmd()
-	m, cmd = press(t, m, "j")
 	m = run(t, m, cmd)
-	m = update(t, m, stale)
-
 	out := screen(m)
 	if len(m.files) != 1 || !strings.Contains(out, "func only() {}") || !strings.Contains(out, "2222222") {
-		t.Fatalf("commit diff not shown:\n%s", out)
+		t.Fatalf("the newest commit diff should be selected first:\n%s", out)
 	}
 	if strings.Contains(out, "branch note") {
 		t.Fatal("branch comment shown on a single commit")
 	}
-	m, _ = press(t, m, "j")
+	m, cmd = press(t, m, "j")
 	if m.commit != 2 {
-		t.Fatal("commit selection moved past the last commit")
+		t.Fatal("commit selection should move to the next older commit")
 	}
-	m, cmd = press(t, m, "k", "k", "up")
-	if m.commit != 0 || cmd != nil {
-		t.Fatalf("commit = %d after moving up", m.commit)
+	m = run(t, m, cmd)
+	m, _ = press(t, m, "k", "k")
+	if m.commit != 0 {
+		t.Fatalf("commit = %d after returning to all changes", m.commit)
 	}
 
 	failing := newModel(t, sample, &fakeStore{viewed: map[string]string{}})
@@ -790,6 +840,49 @@ func TestCommitSelectionLoadsCommitFiles(t *testing.T) {
 	failing = update(t, failing, filesMsg{commit: 1, err: errors.New("bad object")})
 	if !strings.Contains(screen(failing), "bad object") {
 		t.Fatal("commit load error not shown")
+	}
+}
+
+func TestCommitHistoryShowsAndSelectsUncommittedChanges(t *testing.T) {
+	source := fakeSource{
+		commits: sample.commits,
+		files: map[string][]review.File{
+			"":            sample.files[""],
+			"uncommitted": {{Path: "work.go", Status: review.StatusModified, Additions: 1, Patch: "@@ -1 +1,2 @@\n line\n+work"}},
+		},
+	}
+	m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+	if !strings.Contains(screen(m), "uncommitted changes") {
+		t.Fatal("the commit history should show uncommitted changes when present")
+	}
+	m, _ = press(t, m, "tab", "tab")
+	m, cmd := press(t, m, "j")
+	m = run(t, m, cmd)
+	if m.commit != -1 || m.rangeLabel() != "working tree" || len(m.files) != 1 || m.files[0].Path != "work.go" {
+		t.Fatalf("uncommitted selection = %d, range=%q, files=%+v", m.commit, m.rangeLabel(), m.files)
+	}
+	if !strings.Contains(screen(m), "+  work") {
+		t.Fatalf("uncommitted diff not shown:\n%s", screen(m))
+	}
+
+	clean := newModel(t, sample, &fakeStore{viewed: map[string]string{}})
+	if strings.Contains(screen(clean), "uncommitted changes") {
+		t.Fatal("the uncommitted entry should be omitted for a clean working tree")
+	}
+}
+
+func TestCommitHistoryShowsNewestFirstAndRelativeDates(t *testing.T) {
+	clock, old := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), now
+	now = func() time.Time { return clock }
+	defer func() { now = old }()
+	source := fakeSource{commits: []review.Commit{
+		{SHA: "newest1", Subject: "newest " + strings.Repeat("long", 20), Date: clock.Add(-2 * time.Hour)},
+		{SHA: "older22", Subject: "older", Date: clock.Add(-48 * time.Hour)},
+	}}
+	m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+	out := screen(m)
+	if strings.Index(out, "newest") > strings.Index(out, "older") || !strings.Contains(out, "2 hours ago") || !strings.Contains(out, "2 days ago") {
+		t.Fatalf("commit order or relative dates are wrong:\n%s", out)
 	}
 }
 
@@ -1207,7 +1300,7 @@ func TestRefreshKeepsSelectedCommitBySHA(t *testing.T) {
 	src := mutableSample()
 	m := newModel(t, src, &fakeStore{viewed: map[string]string{}})
 	m, _ = press(t, m, "tab", "tab")
-	m, cmd := press(t, m, "j", "j")
+	m, cmd := press(t, m, "j")
 	m = run(t, m, cmd)
 
 	src.commits = append(src.commits, review.Commit{SHA: "3333333cccc", Subject: "follow up"})
@@ -1298,14 +1391,14 @@ func listModel(t *testing.T) (Model, *fakeStore) {
 
 func TestCommentsPaneIsHiddenUntilToggled(t *testing.T) {
 	m, _ := listModel(t)
-	if strings.Contains(screen(m), "╭─ comments") {
+	if strings.Contains(screen(m), "╭─ review comments") {
 		t.Fatal("comments pane should start hidden")
 	}
 
 	m, _ = press(t, m, "t")
 
 	out := screen(m)
-	for _, want := range []string{"╭─ comments", " note", "a/main.go L3  draft  second func", "README.md file", "a/main.go L2 @2222222  sent  rename only"} {
+	for _, want := range []string{"╭─ review comments", " note", "a/main.go L3  draft  second func", "README.md file", "a/main.go L2 @2222222  sent  rename only"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("comments pane missing %q:\n%s", want, out)
 		}
@@ -1322,7 +1415,7 @@ func TestCommentsPaneIsHiddenUntilToggled(t *testing.T) {
 		t.Fatalf("shift+tab should come back to comments, got %d", m.focus)
 	}
 	m, _ = press(t, m, "t")
-	if strings.Contains(screen(m), "╭─ comments") || m.focus != focusDiff {
+	if strings.Contains(screen(m), "╭─ review comments") || m.focus != focusDiff {
 		t.Fatal("t should hide the pane and return to the diff")
 	}
 
@@ -1420,15 +1513,15 @@ func TestViewEnablesMouse(t *testing.T) {
 
 func TestClickSelectsCommitsAndFiles(t *testing.T) {
 	m, _ := loaded(t)
-	m, cmd := click(t, m, 5, m.panesHeight()-m.commitsHeight()+4)
-	if m.focus != focusCommits || m.commit != 2 {
+	m, cmd := click(t, m, 5, m.panesHeight()-m.commitsHeight()+3)
+	if m.focus != focusCommits || m.commit != 1 {
 		t.Fatalf("focus=%d commit=%d", m.focus, m.commit)
 	}
 	m = run(t, m, cmd)
 	if len(m.files) != 1 || m.files[0].Path != "a/main.go" {
 		t.Fatalf("files not loaded for clicked commit: %+v", m.files)
 	}
-	if _, cmd := click(t, m, 5, m.panesHeight()-m.commitsHeight()+3); cmd == nil {
+	if _, cmd := click(t, m, 5, m.panesHeight()-m.commitsHeight()+4); cmd == nil {
 		t.Fatal("clicking another commit should load it")
 	}
 
@@ -1558,6 +1651,27 @@ func TestWheelScrollsTheDiffWithoutMovingTheCursor(t *testing.T) {
 	}
 }
 
+func TestWheelScrollingTheDiffUpdatesTheExplorerSelection(t *testing.T) {
+	lines := make([]string, 100)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("+line %d", i+1)
+	}
+	files := []review.File{
+		{Path: "a.go", Status: review.StatusAdded, Additions: len(lines), Patch: "@@ -0,0 +1,100 @@\n" + strings.Join(lines, "\n")},
+		{Path: "b.go", Status: review.StatusAdded, Additions: 1, Patch: "@@ -0,0 +1 @@\n+second"},
+	}
+	m := newModel(t, fakeSource{files: map[string][]review.File{"": files}}, &fakeStore{viewed: map[string]string{}})
+	for range 100 {
+		m, _ = wheel(t, m, 60, 10, tea.MouseWheelDown)
+		if m.fileCursor == 1 {
+			break
+		}
+	}
+	if m.fileCursor != 1 || m.cursor != 0 {
+		t.Fatalf("scrolling to the second file should select it without moving the cursor, file=%d cursor=%d offset=%d", m.fileCursor, m.cursor, m.offset)
+	}
+}
+
 func TestWheelScrollsPaneUnderPointer(t *testing.T) {
 	m, _ := loaded(t)
 	m, _ = wheel(t, m, 5, 5, tea.MouseWheelDown)
@@ -1613,7 +1727,7 @@ func TestExplorerToggleHidesCommitsAndFiles(t *testing.T) {
 	m, _ := loaded(t)
 	m, _ = press(t, m, "space", "e")
 	out := screen(m)
-	if strings.Contains(out, "╭─ files") || strings.Contains(out, "╭─ commits") || !strings.Contains(out, "╭─ continuous diff") {
+	if strings.Contains(out, "╭─ file explorer") || strings.Contains(out, "╭─ commit history") || !strings.Contains(out, "╭─ diff") {
 		t.Fatalf("e should hide commits and files:\n%s", out)
 	}
 	if m.focus != focusDiff || m.diffWidth() != 118 {
@@ -1639,10 +1753,10 @@ func TestExplorerToggleHidesCommitsAndFiles(t *testing.T) {
 	}
 
 	m, _ = press(t, m, "space", "e")
-	if !strings.Contains(screen(m), "╭─ files") || m.focus != focusFiles {
+	if !strings.Contains(screen(m), "╭─ file explorer") || m.focus != focusFiles {
 		t.Fatal("e again should bring the panes back and focus the files")
 	}
-	if out := screen(m); strings.Index(out, "╭─ files") > strings.Index(out, "╭─ commits") {
+	if out := screen(m); strings.Index(out, "╭─ file explorer") > strings.Index(out, "╭─ commit history") {
 		t.Fatalf("the commits pane should sit below the files:\n%s", out)
 	}
 	if m, _ = press(t, m, "shift+tab"); m.focus != focusCommits {
@@ -1777,10 +1891,17 @@ func TestTallWrappedLineKeepsCursorVisible(t *testing.T) {
 	}
 }
 
+func TestDiffFileNamesUseTheAccentColor(t *testing.T) {
+	header := renderFileHeader(review.File{Path: "internal/example.go", Status: review.StatusModified}, false, false, false, 80)
+	if !strings.Contains(header, rgbCode(colorPrimary)) {
+		t.Fatalf("file path is not rendered with the accent color: %q", header)
+	}
+}
+
 func TestExplorerShowsLineCounts(t *testing.T) {
 	m, _ := loaded(t)
 	out := screen(m)
-	for _, want := range []string{"files ──", "+4 -1 · 1/3", "A README.md              +2 -0", "M main.go              +2 -1", "M img.png                +0 -0"} {
+	for _, want := range []string{"file explorer ──", "+4 -1 · 1/3", "A README.md              +2 -0", "M main.go              +2 -1", "M img.png                +0 -0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("explorer missing %q:\n%s", want, out)
 		}

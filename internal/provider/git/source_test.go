@@ -59,7 +59,7 @@ func byPath(files []review.File) map[string]review.File {
 	return m
 }
 
-func TestCommitsListsBranchCommitsOldestFirst(t *testing.T) {
+func TestCommitsListsBranchCommitsNewestFirst(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "keep.go", "package keep\n\nfunc A() { _ = 1 }\n")
 	first := commit(t, dir, "change keep")
@@ -71,10 +71,10 @@ func TestCommitsListsBranchCommitsOldestFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(commits) != 2 || commits[0].SHA != first || commits[1].SHA != second {
+	if len(commits) != 2 || commits[0].SHA != second || commits[1].SHA != first {
 		t.Fatalf("commits = %+v", commits)
 	}
-	if commits[1].Subject != "add new: file" {
+	if commits[0].Subject != "add new: file" {
 		t.Fatalf("subject = %q", commits[1].Subject)
 	}
 }
@@ -253,6 +253,26 @@ func TestFilesIncludesUncommittedAndUntrackedChanges(t *testing.T) {
 	}
 }
 
+func TestUncommittedFilesExcludesCommittedBranchChanges(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "keep.go", "package keep\n\nfunc A() { _ = 1 }\n")
+	commit(t, dir, "branch change")
+	write(t, dir, "old.txt", "staged\n")
+	git(t, dir, "add", "old.txt")
+	write(t, dir, "keep.go", "package keep\n\nfunc A() { _ = 2 }\n")
+	write(t, dir, "new.txt", "untracked\n")
+
+	files, err := (Source{Dir: dir, Base: "main"}).UncommittedFiles(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byPath(files)
+	if len(got) != 3 || !strings.Contains(got["old.txt"].Patch, "+staged") || !strings.Contains(got["keep.go"].Patch, "_ = 2") || got["new.txt"].Status != review.StatusAdded {
+		t.Fatalf("uncommitted files = %+v", files)
+	}
+}
+
 func TestNewFileSkipsUnreadableAndLargeFiles(t *testing.T) {
 	dir := t.TempDir()
 	if f := newFile(filepath.Join(dir, "missing"), "missing"); f.Patch != "" || f.Status != review.StatusAdded {
@@ -316,14 +336,15 @@ func TestCommitsReadsAuthorDateAndBody(t *testing.T) {
 	if len(commits) != 2 {
 		t.Fatalf("commits = %+v", commits)
 	}
-	first := commits[0]
+	latest := commits[0]
+	if latest.Subject != "add new" || latest.Body != "" || latest.Author != "t" {
+		t.Fatalf("latest commit = %+v", latest)
+	}
+	first := commits[1]
 	if first.Subject != "change keep" || first.Body != "first line\n\nsecond line" || first.Author != "t" {
 		t.Fatalf("first commit = %+v", first)
 	}
 	if first.Date.IsZero() || first.Date.After(time.Now()) {
 		t.Fatalf("date = %v", first.Date)
-	}
-	if commits[1].Body != "" {
-		t.Fatalf("body of a commit without one = %q", commits[1].Body)
 	}
 }
