@@ -23,7 +23,6 @@ const (
 	iconPerson       = ""
 	iconPeople       = ""
 	iconTag          = ""
-	iconCopilot      = ""
 	iconLink         = ""
 	iconPlus         = ""
 )

@@ -19,7 +19,7 @@ sequenceDiagram
     Host->>GH: gh api graphql
     TUI->>Host: Assignable(repo) or Labels(repo) for the pickers
     Host->>GH: gh api --paginate repos/owner/repo/assignees or labels
-    TUI->>Host: Comment, Reply, React, Resolve, EditPullRequest, SetPeople, SetLabels, RequestCopilotReview, Close, Merge
+    TUI->>Host: Comment, Reply, React, Resolve, EditPullRequest, SetPeople, SetLabels, Close, Merge
     Host->>GH: gh pr edit, gh pr comment, gh pr close, or a GraphQL mutation
     TUI->>Host: Branches(repo) then CreatePullRequest(head, base, title, body)
     Host->>GH: gh api repos/R for the default branch and repos/R/branches, then gh pr create --head --base

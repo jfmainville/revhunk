@@ -470,14 +470,6 @@ func (c Client) SetLabels(ctx context.Context, pr review.PullRequest, labels []s
 	return err
 }
 
-func (c Client) RequestCopilotReview(ctx context.Context, pr review.PullRequest) error {
-	_, err := c.run(ctx, "pr", "edit", number(pr), "--repo", pr.Repo, "--add-reviewer", "@copilot")
-	if err != nil {
-		return fmt.Errorf("request Copilot review: %w", err)
-	}
-	return nil
-}
-
 func (c Client) SetDraft(ctx context.Context, pr review.PullRequest, draft bool) error {
 	args := []string{"pr", "ready", number(pr), "--repo", pr.Repo}
 	if draft {
