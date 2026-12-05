@@ -64,6 +64,34 @@ func TestCommitInfoNavigationChangesTheSelectedCommit(t *testing.T) {
 	}
 }
 
+func TestCommitInfoClosesWhenMovingToAllOrUncommittedChanges(t *testing.T) {
+	t.Run("all changes", func(t *testing.T) {
+		m := newModel(t, commitSource(nil), &fakeStore{viewed: map[string]string{}})
+		m = selectFirstCommit(t, m)
+		m, _ = press(t, m, "K")
+		m, cmd := press(t, m, "k")
+		m = run(t, m, cmd)
+		if m.commitInfo || m.commit != 0 || strings.Contains(screen(m), "commit details") {
+			t.Fatalf("commit details should close on all changes:\n%s", screen(m))
+		}
+	})
+
+	t.Run("uncommitted changes", func(t *testing.T) {
+		source := commitSource(nil)
+		source.files["uncommitted"] = []review.File{{Path: "work.go", Status: review.StatusModified, Additions: 1}}
+		m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+		m, _ = press(t, m, "tab", "tab")
+		m, cmd := press(t, m, "j", "j")
+		m = run(t, m, cmd)
+		m, _ = press(t, m, "K")
+		m, cmd = press(t, m, "k")
+		m = run(t, m, cmd)
+		if m.commitInfo || m.commit != -1 || m.rangeLabel() != "working tree" || strings.Contains(screen(m), "commit details") {
+			t.Fatalf("commit details should close on uncommitted changes:\n%s", screen(m))
+		}
+	})
+}
+
 func TestRelativeDateShowsReadableAges(t *testing.T) {
 	clock, old := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), now
 	now = func() time.Time { return clock }

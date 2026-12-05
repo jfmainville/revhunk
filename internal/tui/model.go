@@ -752,9 +752,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case is(key, k.Cancel):
 			m.commitInfo = false
 		case is(key, k.Up):
-			return m, m.selectAdjacentCommit(-1)
+			return m, m.selectCommit(-1)
 		case is(key, k.Down):
-			return m, m.selectAdjacentCommit(1)
+			return m, m.selectCommit(1)
 		}
 		return m, nil
 	}
@@ -1493,18 +1493,10 @@ func (m *Model) selectCommit(delta int) tea.Cmd {
 	return m.selectCommitAt(choices[next])
 }
 
-func (m *Model) selectAdjacentCommit(delta int) tea.Cmd {
-	if len(m.commits) == 0 {
-		return nil
-	}
-	current := m.commit
-	if current <= 0 {
-		current = 1
-	}
-	return m.selectCommitAt(min(max(current+delta, 1), len(m.commits)))
-}
-
 func (m *Model) selectCommitAt(selection int) tea.Cmd {
+	if selection <= 0 {
+		m.commitInfo = false
+	}
 	if selection == m.commit {
 		return nil
 	}
