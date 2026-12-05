@@ -89,7 +89,7 @@ func TestPullRequestMapsEveryDetail(t *testing.T) {
 	}
 	call := f.calls[0]
 	if !strings.Contains(arg(call, "query="), "... on Bot { login }") {
-		t.Fatal("bot reviewers such as Copilot should be requested by login")
+		t.Fatal("bot reviewers should be requested by login")
 	}
 	if call[0] != "api" || call[1] != "graphql" || arg(call, "owner=") != "o" || arg(call, "name=") != "r" || arg(call, "number=") != "7" {
 		t.Fatalf("call = %q", call)
@@ -346,7 +346,7 @@ func TestMergePinsTheReviewedHeadCommit(t *testing.T) {
 	}
 }
 
-func TestLabelsCopilotCloseAndDraft(t *testing.T) {
+func TestLabelsCloseAndDraft(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeGH{replies: []string{`[{"name":"auth"},{"name":"bug"}]`}}
 	if names, err := f.client().Labels(ctx, "o/r"); err != nil || !reflect.DeepEqual(names, []string{"auth", "bug"}) || !slices.Contains(f.calls[0], "repos/o/r/labels?per_page=100") {
@@ -365,26 +365,23 @@ func TestLabelsCopilotCloseAndDraft(t *testing.T) {
 	if err := c.SetLabels(ctx, labeled, []string{"old", "auth"}); err != nil || len(f.calls) != 1 {
 		t.Fatal("unchanged labels should not call gh")
 	}
-	if err := c.RequestCopilotReview(ctx, pr); err != nil || !reflect.DeepEqual(f.calls[1], []string{"pr", "edit", "7", "--repo", "o/r", "--add-reviewer", "@copilot"}) {
-		t.Fatalf("copilot call = %q, %v", f.calls[1], err)
+	if err := c.Close(ctx, pr, " "); err != nil || !reflect.DeepEqual(f.calls[1], []string{"pr", "close", "7", "--repo", "o/r"}) {
+		t.Fatalf("close without a comment = %q, %v", f.calls[1], err)
 	}
-	if err := c.Close(ctx, pr, " "); err != nil || !reflect.DeepEqual(f.calls[2], []string{"pr", "close", "7", "--repo", "o/r"}) {
-		t.Fatalf("close without a comment = %q, %v", f.calls[2], err)
+	if err := c.Close(ctx, pr, "Superseded"); err != nil || !reflect.DeepEqual(f.calls[2], []string{"pr", "close", "7", "--repo", "o/r", "--comment", "Superseded"}) {
+		t.Fatalf("close with a comment = %q, %v", f.calls[2], err)
 	}
-	if err := c.Close(ctx, pr, "Superseded"); err != nil || !reflect.DeepEqual(f.calls[3], []string{"pr", "close", "7", "--repo", "o/r", "--comment", "Superseded"}) {
-		t.Fatalf("close with a comment = %q, %v", f.calls[3], err)
+	if err := c.SetDraft(ctx, pr, false); err != nil || !reflect.DeepEqual(f.calls[3], []string{"pr", "ready", "7", "--repo", "o/r"}) {
+		t.Fatalf("ready call = %q, %v", f.calls[3], err)
 	}
-	if err := c.SetDraft(ctx, pr, false); err != nil || !reflect.DeepEqual(f.calls[4], []string{"pr", "ready", "7", "--repo", "o/r"}) {
-		t.Fatalf("ready call = %q, %v", f.calls[4], err)
-	}
-	if err := c.SetDraft(ctx, pr, true); err != nil || !reflect.DeepEqual(f.calls[5], []string{"pr", "ready", "7", "--repo", "o/r", "--undo"}) {
-		t.Fatalf("draft call = %q, %v", f.calls[5], err)
+	if err := c.SetDraft(ctx, pr, true); err != nil || !reflect.DeepEqual(f.calls[4], []string{"pr", "ready", "7", "--repo", "o/r", "--undo"}) {
+		t.Fatalf("draft call = %q, %v", f.calls[4], err)
 	}
 	failing := (&fakeGH{err: errors.New("gh: HTTP 403")}).client()
 	if _, err := failing.Labels(ctx, "o/r"); err == nil {
 		t.Fatal("expected the labels error")
 	}
-	for name, err := range map[string]error{"set labels": failing.SetLabels(ctx, labeled, nil), "copilot": failing.RequestCopilotReview(ctx, pr), "close": failing.Close(ctx, pr, ""), "draft": failing.SetDraft(ctx, pr, true)} {
+	for name, err := range map[string]error{"set labels": failing.SetLabels(ctx, labeled, nil), "close": failing.Close(ctx, pr, ""), "draft": failing.SetDraft(ctx, pr, true)} {
 		if err == nil || !strings.Contains(err.Error(), "403") {
 			t.Fatalf("%s error = %v", name, err)
 		}

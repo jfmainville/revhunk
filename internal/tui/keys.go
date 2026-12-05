@@ -389,7 +389,7 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "review the diff with GitHub comments", keys: []key.Binding{k.OpenDiff}},
 			{desc: "close the review diff, once nothing is selected or searched", keys: []key.Binding{k.Cancel}},
 			{desc: "review the diff of a pull request from its GitHub URL, on either tab", keys: []key.Binding{k.OpenURL}},
-			{desc: "search the actions: comment, review, merge, close, assignees, reviewers, labels, Copilot, also in the review diff", keys: []key.Binding{k.Actions}},
+			{desc: "search the actions: comment, review, merge, close, assignees, reviewers, labels, also in the review diff", keys: []key.Binding{k.Actions}},
 			{desc: "in the actions, move, run", keys: []key.Binding{k.PickDown, k.PickUp, k.Open}},
 			{desc: "in a list, leave the search, move, search again", keys: []key.Binding{k.Cancel, k.Down, k.Up, k.Search}},
 			{desc: "in a picker, move, select, save", keys: []key.Binding{k.PickDown, k.PickUp, k.Toggle, k.Save}},

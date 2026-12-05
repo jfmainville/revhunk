@@ -262,7 +262,6 @@ type Host interface {
 	SetPeople(ctx context.Context, pr PullRequest, assignees, reviewers []string) error
 	Labels(ctx context.Context, repo string) ([]string, error)
 	SetLabels(ctx context.Context, pr PullRequest, labels []string) error
-	RequestCopilotReview(ctx context.Context, pr PullRequest) error
 	SetDraft(ctx context.Context, pr PullRequest, draft bool) error
 	Close(ctx context.Context, pr PullRequest, comment string) error
 	Branches(ctx context.Context, repo string) ([]string, string, error)

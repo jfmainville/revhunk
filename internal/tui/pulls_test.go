@@ -98,10 +98,6 @@ func (h *fakeHost) SetLabels(_ context.Context, pr review.PullRequest, labels []
 	return h.record(fmt.Sprintf("set labels %s %s", prKey(pr), strings.Join(labels, ",")))
 }
 
-func (h *fakeHost) RequestCopilotReview(_ context.Context, pr review.PullRequest) error {
-	return h.record("copilot " + prKey(pr))
-}
-
 func (h *fakeHost) SetDraft(_ context.Context, pr review.PullRequest, draft bool) error {
 	if err := h.record(fmt.Sprintf("draft %s %t", prKey(pr), draft)); err != nil {
 		return err
@@ -508,10 +504,13 @@ func TestActionsListEveryPullRequestAction(t *testing.T) {
 	m = pressRun(t, m, "A")
 	out := screen(m)
 	for _, want := range []string{"actions for #7", "  Edit the title and description", "ge", "  Review the diff", "gd", "  Review a pull request from its URL", "gu",
-		"  Comment", "  Submit a review", "  Merge", "  Close without merging", "  Mark as ready for review", "  Convert to draft", "  Assignees", "  Reviewers", "  Labels", "  Request a review from Copilot", "⏎ run  esc list"} {
+		"  Comment", "  Submit a review", "  Merge", "  Close without merging", "  Mark as ready for review", "  Convert to draft", "  Assignees", "  Reviewers", "  Labels", "⏎ run  esc list"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the actions should list %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "Copilot") {
+		t.Fatalf("the actions should not include a Copilot-only reviewer option:\n%s", out)
 	}
 	raw := m.View().Content
 	for i, a := range m.actions() {
@@ -523,7 +522,7 @@ func TestActionsListEveryPullRequestAction(t *testing.T) {
 		}
 	}
 	m = typeText(t, m, "REVIEW")
-	if got := len(m.matchingActions()); got != 6 || m.modal.cursor != 0 {
+	if got := len(m.matchingActions()); got != 5 || m.modal.cursor != 0 {
 		t.Fatalf("the search should filter without case, got %d matches", got)
 	}
 	m = pressRun(t, m, "down", "down", "down", "down", "up")
@@ -564,11 +563,8 @@ func TestActionsListEveryPullRequestAction(t *testing.T) {
 	}
 }
 
-func TestCopilotAndCloseActions(t *testing.T) {
+func TestCloseActions(t *testing.T) {
 	m, host := pullsModel(t)
-	if m = runAction(t, m, "copilot"); !host.has("copilot o/r#7") || host.last() != "detail o/r#7" || m.notice != "requested a review of #7 from Copilot" {
-		t.Fatalf("calls=%q notice=%q", host.calls, m.notice)
-	}
 	m = runAction(t, m, "close")
 	if out := screen(m); !m.modal.open || !strings.Contains(out, "close #7 without merging") || !strings.Contains(out, "optional comment") {
 		t.Fatalf("close should ask for confirmation with an optional comment:\n%s", out)

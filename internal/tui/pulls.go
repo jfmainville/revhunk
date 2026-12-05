@@ -818,10 +818,6 @@ func (m Model) actions() []action {
 			action{iconPerson, "Assignees", key.Binding{}, modal(modalAssignees)},
 			action{iconPeople, "Reviewers", key.Binding{}, modal(modalReviewers)},
 			action{iconTag, "Labels", key.Binding{}, modal(modalLabels)},
-			action{iconCopilot, "Request a review from Copilot", key.Binding{}, func(m *Model, pr review.PullRequest) tea.Cmd {
-				host := m.host
-				return m.hostAction(pr, fmt.Sprintf("requested a review of #%d from Copilot", pr.Number), func(ctx context.Context) error { return host.RequestCopilotReview(ctx, pr) })
-			}},
 		)
 	}
 	if m.pr.Number == 0 {
