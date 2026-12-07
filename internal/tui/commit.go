@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -12,8 +13,40 @@ import (
 
 const commitInfoWidth = 90
 
+func relativeDate(date time.Time) string {
+	if date.IsZero() {
+		return "unknown"
+	}
+	age := now().Sub(date)
+	if age < 0 {
+		return "in the future"
+	}
+	if age < time.Minute {
+		return "just now"
+	}
+	unit, duration := "minute", time.Minute
+	switch {
+	case age < time.Hour:
+	case age < 24*time.Hour:
+		unit, duration = "hour", time.Hour
+	case age < 7*24*time.Hour:
+		unit, duration = "day", 24*time.Hour
+	case age < 30*24*time.Hour:
+		unit, duration = "week", 7*24*time.Hour
+	case age < 365*24*time.Hour:
+		unit, duration = "month", 30*24*time.Hour
+	default:
+		unit, duration = "year", 365*24*time.Hour
+	}
+	count := max(int(age/duration), 1)
+	if count != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s ago", count, unit)
+}
+
 func (m Model) selectedCommit() (review.Commit, bool) {
-	if m.commit == 0 || m.commit > len(m.commits) {
+	if m.commit <= 0 || m.commit > len(m.commits) {
 		return review.Commit{}, false
 	}
 	return m.commits[m.commit-1], true

@@ -26,6 +26,8 @@ import (
 	"github.com/jfmainville/revunk/internal/review"
 )
 
+const paneTop = 2
+
 type focusArea int
 
 const (
@@ -33,6 +35,14 @@ const (
 	focusFiles
 	focusDiff
 	focusComments
+)
+
+type resizeAxis int
+
+const (
+	resizeNone resizeAxis = iota
+	resizeColumns
+	resizeRows
 )
 
 var commentKinds = []string{"comment", "note", "issue", "suggestion"}
@@ -74,12 +84,13 @@ type parsed struct {
 }
 
 type loadedMsg struct {
-	pruned   int
-	commits  []review.Commit
-	diff     parsed
-	viewed   map[string]bool
-	comments []review.Comment
-	err      error
+	pruned      int
+	commits     []review.Commit
+	diff        parsed
+	uncommitted parsed
+	viewed      map[string]bool
+	comments    []review.Comment
+	err         error
 }
 
 type filesMsg struct {
@@ -113,14 +124,16 @@ type editedMsg struct {
 }
 
 type polledMsg struct {
-	svc      *review.Service
-	pruned   int
-	commits  []review.Commit
-	commit   string
-	diff     parsed
-	viewed   map[string]bool
-	comments []review.Comment
-	err      error
+	svc         *review.Service
+	pruned      int
+	commits     []review.Commit
+	commit      string
+	selection   int
+	diff        parsed
+	uncommitted parsed
+	viewed      map[string]bool
+	comments    []review.Comment
+	err         error
 }
 
 var (
@@ -140,63 +153,68 @@ func (m Model) tick() tea.Cmd {
 }
 
 type Model struct {
-	svc        *review.Service
-	root       string
-	base       string
-	commits    []review.Commit
-	commit     int
-	files      []review.File
-	lines      [][]review.Line
-	tokens     [][][]token
-	viewed     map[string]bool
-	collapsed  map[string]bool
-	comments   []review.Comment
-	rendered   map[int][]string
-	rows       []row
-	cursor     int
-	offset     int
-	anchor     int
-	dragFrom   int
-	fileCursor int
-	focus      focusArea
-	editing    bool
-	editor     editorState
-	register   *vimRegister
-	prefix     string
-	help       bool
-	commitInfo bool
-	showList   bool
-	searching  bool
-	query      string
-	matches    []int
-	keys       keyMap
-	hideTree   bool
-	listCursor int
-	pendingID  string
-	loading    bool
-	err        error
-	notice     string
-	warning    string
-	shown      string
-	shownAt    time.Time
-	ticking    bool
-	spin       int
-	width      int
-	height     int
-	tab        int
-	host       review.Host
-	openReview func(review.PullRequest) *review.Service
-	checkout   func(context.Context, review.PullRequest) error
-	pulls      pullsState
-	diff       *Model
-	diffGen    int
-	pr         review.PullRequest
-	modal      modalState
-	agent      string
-	saveAgent  func(string) error
-	every      time.Duration
-	failures   int
-	blurred    bool
+	svc              *review.Service
+	root             string
+	base             string
+	commits          []review.Commit
+	commit           int
+	uncommitted      parsed
+	files            []review.File
+	lines            [][]review.Line
+	tokens           [][][]token
+	viewed           map[string]bool
+	collapsed        map[string]bool
+	comments         []review.Comment
+	rendered         map[int][]string
+	rows             []row
+	cursor           int
+	offset           int
+	anchor           int
+	dragFrom         int
+	fileCursor       int
+	focus            focusArea
+	editing          bool
+	editor           editorState
+	register         *vimRegister
+	prefix           string
+	help             bool
+	commitInfo       bool
+	showList         bool
+	searching        bool
+	query            string
+	matches          []int
+	keys             keyMap
+	hideTree         bool
+	listCursor       int
+	pendingID        string
+	loading          bool
+	err              error
+	notice           string
+	warning          string
+	shown            string
+	shownAt          time.Time
+	ticking          bool
+	spin             int
+	width            int
+	height           int
+	leftPaneWidth    int
+	commitPaneHeight int
+	resizeAxis       resizeAxis
+	resizeOffset     int
+	tab              int
+	host             review.Host
+	openReview       func(review.PullRequest) *review.Service
+	checkout         func(context.Context, review.PullRequest) error
+	pulls            pullsState
+	diff             *Model
+	diffGen          int
+	pr               review.PullRequest
+	modal            modalState
+	agent            string
+	saveAgent        func(string) error
+	every            time.Duration
+	failures         int
+	blurred          bool
 }
 
 func New(svc *review.Service, root, base string) Model {
@@ -241,14 +259,15 @@ func (m Model) Init() tea.Cmd {
 		if msg.err = err; err != nil {
 			return msg
 		}
+		uncommitted, err := svc.UncommittedFiles(ctx)
+		if msg.err = err; err != nil {
+			return msg
+		}
+		msg.uncommitted = parsePlain(uncommitted)
 		if msg.viewed, msg.err = svc.Viewed(ctx, files); msg.err != nil {
 			return msg
 		}
-		msg.diff = parsed{files: files, lines: make([][]review.Line, len(files)), tokens: make([][][]token, len(files))}
-		for i, f := range files {
-			msg.diff.lines[i] = review.ParseLines(f.Patch)
-			msg.diff.tokens[i] = plainTokens(msg.diff.lines[i])
-		}
+		msg.diff = parsePlain(files)
 		if msg.pruned, msg.err = svc.PruneComments(ctx, files); msg.err != nil {
 			return msg
 		}
@@ -353,7 +372,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.pruned > 0 {
 			m.notice = prunedNotice(msg.pruned)
 		}
-		m.commits = msg.commits
+		m.commits, m.uncommitted = msg.commits, msg.uncommitted
 		if msg.viewed != nil {
 			m.viewed = msg.viewed
 		}
@@ -486,14 +505,21 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft && !m.editing && !m.help && !m.commitInfo {
 			m.notice, m.warning, m.prefix = "", "", ""
+			if m.startResize(msg.X, msg.Y) {
+				return m, nil
+			}
 			return m, m.click(msg.X, msg.Y)
 		}
 	case tea.MouseMotionMsg:
+		if msg.Button == tea.MouseLeft && m.resizeAxis != resizeNone {
+			m.resizeAt(msg.X, msg.Y)
+			return m, nil
+		}
 		if msg.Button == tea.MouseLeft && m.dragFrom >= 0 {
-			m.drag(msg.Y - 2)
+			m.drag(msg.Y - paneTop - 1)
 		}
 	case tea.MouseReleaseMsg:
-		m.dragFrom = -1
+		m.dragFrom, m.resizeAxis = -1, resizeNone
 	case tea.MouseWheelMsg:
 		if !m.editing && !m.help && !m.commitInfo {
 			step := map[tea.MouseButton]int{tea.MouseWheelDown: 1, tea.MouseWheelUp: -1}[msg.Button]
@@ -551,6 +577,15 @@ func (p parsed) parse(files []review.File) parsed {
 	return next
 }
 
+func parsePlain(files []review.File) parsed {
+	p := parsed{files: files, lines: make([][]review.Line, len(files)), tokens: make([][][]token, len(files))}
+	for i, f := range files {
+		p.lines[i] = review.ParseLines(f.Patch)
+		p.tokens[i] = plainTokens(p.lines[i])
+	}
+	return p
+}
+
 func (m Model) parsed() parsed {
 	return parsed{files: m.files, lines: m.lines, tokens: m.tokens}
 }
@@ -562,10 +597,10 @@ func (m *Model) setFiles(p parsed) {
 }
 
 func (m Model) poll() tea.Cmd {
-	svc, sha, prev := m.svc, m.commitSHA(), m.parsed()
+	svc, sha, selection, prev := m.svc, m.commitSHA(), m.commit, m.parsed()
 	return func() tea.Msg {
 		ctx := context.Background()
-		msg := polledMsg{commit: sha}
+		msg := polledMsg{commit: sha, selection: selection}
 		if svc, msg.err = svc.SyncBranch(ctx); msg.err != nil {
 			return msg
 		}
@@ -573,15 +608,31 @@ func (m Model) poll() tea.Cmd {
 		if msg.commits, msg.err = svc.Commits(ctx); msg.err != nil {
 			return msg
 		}
-		files, err := svc.Files(ctx, sha)
+		uncommitted, err := svc.UncommittedFiles(ctx)
 		if msg.err = err; err != nil {
 			return msg
 		}
-		msg.diff = prev.parse(files)
-		all := files
-		if sha != "" {
-			if all, msg.err = svc.Files(ctx, ""); msg.err != nil {
+		msg.uncommitted = prev.parse(uncommitted)
+		var all []review.File
+		if selection == -1 {
+			msg.diff = msg.uncommitted
+			all, msg.err = svc.Files(ctx, "")
+			if msg.err != nil {
 				return msg
+			}
+			if len(msg.uncommitted.files) == 0 {
+				msg.diff = prev.parse(all)
+			}
+		} else {
+			var files []review.File
+			if files, msg.err = svc.Files(ctx, sha); msg.err != nil {
+				return msg
+			}
+			msg.diff, all = prev.parse(files), files
+			if sha != "" {
+				if all, msg.err = svc.Files(ctx, ""); msg.err != nil {
+					return msg
+				}
 			}
 		}
 		if msg.viewed, msg.err = svc.Viewed(ctx, all); msg.err != nil {
@@ -600,6 +651,9 @@ func prunedNotice(n int) string {
 }
 
 func (m *Model) applyPoll(msg polledMsg) {
+	if msg.selection != m.commit || msg.commit != m.commitSHA() {
+		return
+	}
 	if msg.pruned > 0 {
 		m.notice = prunedNotice(msg.pruned)
 	}
@@ -607,18 +661,26 @@ func (m *Model) applyPoll(msg polledMsg) {
 		m.notice = "switched to branch " + msg.svc.Branch()
 	}
 	m.svc = msg.svc
-	sha := m.commitSHA()
-	m.commits, m.commit = msg.commits, 0
-	for i, c := range msg.commits {
-		if c.SHA == sha {
-			m.commit = i + 1
+	selection, sha := m.commit, m.commitSHA()
+	m.commits, m.uncommitted = msg.commits, msg.uncommitted
+	m.commit = 0
+	switch selection {
+	case -1:
+		if len(m.uncommitted.files) > 0 {
+			m.commit = -1
+		}
+	case 0:
+		m.commit = 0
+	default:
+		for i, c := range msg.commits {
+			if c.SHA == sha {
+				m.commit = i + 1
+				break
+			}
 		}
 	}
 	changed := !reflect.DeepEqual(msg.viewed, m.viewed) || !reflect.DeepEqual(msg.comments, m.comments)
 	m.viewed, m.comments = msg.viewed, msg.comments
-	if m.commitSHA() != msg.commit {
-		return
-	}
 	if !reflect.DeepEqual(msg.diff.files, m.files) {
 		m.refreshFiles(msg.diff)
 		return
@@ -689,8 +751,13 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.commitInfo {
-		if is(key, k.Cancel) {
+		switch {
+		case is(key, k.Cancel):
 			m.commitInfo = false
+		case is(key, k.Up):
+			return m, m.selectCommit(-1)
+		case is(key, k.Down):
+			return m, m.selectCommit(1)
 		}
 		return m, nil
 	}
@@ -717,6 +784,8 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.openFile()
 		case is(seq, k.WindowLeft), is(seq, k.WindowDown), is(seq, k.WindowUp), is(seq, k.WindowRight):
 			m.focus = m.window(seq)
+		case is(seq, k.ResizeWide), is(seq, k.ResizeNarrow), is(seq, k.ResizeTaller), is(seq, k.ResizeShorter):
+			m.resize(seq)
 		case is(seq, k.Agent):
 			m.notice = "looking for agents…"
 			return m, m.listPanes(false)
@@ -760,7 +829,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cycleFocus(-1)
 	case is(key, k.Edit):
 		return m, m.editComment()
-	case is(key, k.Comments):
+	case is(key, k.Comments) && m.tab == tabAgent:
 		m.showList = !m.showList
 		m.focus = focusComments
 		if !m.showList {
@@ -1080,7 +1149,7 @@ func (m *Model) injectSuggestion() {
 }
 
 func (m Model) areaAt(x, y int) (focusArea, int) {
-	top := 1
+	top := paneTop
 	switch {
 	case y >= top+m.panesHeight():
 		return focusComments, y - top - m.panesHeight() - 1
@@ -1094,7 +1163,7 @@ func (m Model) areaAt(x, y int) (focusArea, int) {
 
 func (m *Model) click(x, y int) tea.Cmd {
 	area, i := m.areaAt(x, y)
-	if y < 1 || (area == focusComments && !m.showList) {
+	if y < paneTop || (area == focusComments && !m.showList) {
 		return nil
 	}
 	inner := map[focusArea]int{focusCommits: m.commitsHeight(), focusFiles: m.panesHeight() - m.commitsHeight(), focusDiff: m.panesHeight(), focusComments: m.listHeight()}[area] - 2
@@ -1107,8 +1176,10 @@ func (m *Model) click(x, y int) tea.Cmd {
 	}
 	switch area {
 	case focusCommits:
-		if next := max(m.commit-(m.commitsHeight()-2)+1, 0) + i; next <= len(m.commits) {
-			return m.selectCommit(next - m.commit)
+		choices := m.commitChoices()
+		start := max(slices.Index(choices, m.commit)-(m.commitsHeight()-2)+1, 0)
+		if row := start + i; row < len(choices) {
+			return m.selectCommitAt(choices[row])
 		}
 	case focusFiles:
 		if _, files := m.fileLines(); i < len(files) && files[i] >= 0 {
@@ -1137,7 +1208,7 @@ func (m *Model) click(x, y int) tea.Cmd {
 
 func (m *Model) scroll(x, y, step int) tea.Cmd {
 	area, _ := m.areaAt(x, y)
-	if y < 1 || (area == focusComments && !m.showList) {
+	if y < paneTop || (area == focusComments && !m.showList) {
 		return nil
 	}
 	m.focus = area
@@ -1148,6 +1219,10 @@ func (m *Model) scroll(x, y, step int) tea.Cmd {
 		m.stepFile(step)
 	case focusDiff:
 		m.offset = min(max(m.offset+3*step, 0), max(len(m.rows)-m.diffHeight(), 0))
+		if len(m.rows) > 0 {
+			visibleEnd := min(m.offset+max(m.diffHeight(), 1)-1, len(m.rows)-1)
+			m.fileCursor = m.rows[visibleEnd].file
+		}
 	case focusComments:
 		m.listCursor = min(max(m.listCursor+step, 0), max(len(m.comments)-1, 0))
 	}
@@ -1194,6 +1269,77 @@ func (m Model) window(seq string) focusArea {
 	return f
 }
 
+func (m *Model) resize(seq string) {
+	k := m.keys
+	if m.focus < focusDiff {
+		delta := 0
+		switch {
+		case is(seq, k.ResizeWide):
+			delta = 4
+		case is(seq, k.ResizeNarrow):
+			delta = -4
+		}
+		if delta != 0 && !m.hideTree {
+			limit := max(m.width-20, 1)
+			m.leftPaneWidth = min(max(m.leftWidth()+delta, min(18, limit)), limit)
+		}
+	} else if m.focus == focusDiff {
+		switch {
+		case is(seq, k.ResizeWide):
+			m.leftPaneWidth = max(m.leftWidth()-4, min(18, max(m.width-20, 1)))
+		case is(seq, k.ResizeNarrow):
+			limit := max(m.width-20, 1)
+			m.leftPaneWidth = min(m.leftWidth()+4, limit)
+		}
+	}
+	if m.focus == focusCommits || m.focus == focusFiles {
+		delta := 0
+		switch {
+		case is(seq, k.ResizeTaller):
+			delta = 2
+		case is(seq, k.ResizeShorter):
+			delta = -2
+		}
+		if m.focus == focusFiles {
+			delta = -delta
+		}
+		if delta != 0 {
+			limit := max(m.panesHeight()-3, 1)
+			m.commitPaneHeight = min(max(m.commitsHeight()+delta, min(3, limit)), limit)
+		}
+	}
+	m.relayout()
+}
+
+func (m *Model) startResize(x, y int) bool {
+	left := m.leftWidth()
+	if left == 0 || y < paneTop || y >= paneTop+m.panesHeight() {
+		return false
+	}
+	if x >= left-1 && x <= left {
+		m.resizeAxis, m.resizeOffset = resizeColumns, x-left+1
+		return true
+	}
+	fileHeight := paneTop - 1 + m.panesHeight() - m.commitsHeight()
+	if x >= 0 && x < left && (y == fileHeight || y == fileHeight+1) {
+		m.resizeAxis, m.resizeOffset = resizeRows, y-fileHeight
+		return true
+	}
+	return false
+}
+
+func (m *Model) resizeAt(x, y int) {
+	switch m.resizeAxis {
+	case resizeColumns:
+		limit := max(m.width-20, 1)
+		m.leftPaneWidth = min(max(x+1-m.resizeOffset, min(18, limit)), limit)
+	case resizeRows:
+		limit := max(m.panesHeight()-3, 1)
+		m.commitPaneHeight = min(max(paneTop-1+m.panesHeight()-y+m.resizeOffset, min(3, limit)), limit)
+	}
+	m.relayout()
+}
+
 func (m *Model) cycleFocus(step focusArea) {
 	for {
 		m.focus = (m.focus + step + m.focusCount()) % m.focusCount()
@@ -1217,6 +1363,8 @@ func (m Model) selectedComment() (review.Comment, bool) {
 	return m.comments[min(m.listCursor, len(m.comments)-1)], true
 }
 
+const workingTreeCommit = "--working-tree--"
+
 func (m *Model) goToComment(c review.Comment) tea.Cmd {
 	if c.Commit == m.commitSHA() {
 		m.jumpTo(c)
@@ -1233,7 +1381,7 @@ func (m *Model) goToComment(c review.Comment) tea.Cmd {
 		return nil
 	}
 	m.pendingID = c.ID
-	return m.selectCommit(target - m.commit)
+	return m.selectCommitAt(target)
 }
 
 func (m *Model) jumpTo(c review.Comment) {
@@ -1259,10 +1407,14 @@ func (m *Model) jumpTo(c review.Comment) {
 }
 
 func (m Model) commitSHA() string {
-	if m.commit == 0 {
+	switch m.commit {
+	case -1:
+		return workingTreeCommit
+	case 0:
 		return ""
+	default:
+		return m.commits[m.commit-1].SHA
 	}
-	return m.commits[m.commit-1].SHA
 }
 
 func (m Model) currentFile() int {
@@ -1341,19 +1493,48 @@ func (m Model) currentPath() string {
 }
 
 func (m *Model) selectCommit(delta int) tea.Cmd {
-	next := min(max(m.commit+delta, 0), len(m.commits))
-	if next == m.commit {
+	choices := m.commitChoices()
+	current := slices.Index(choices, m.commit)
+	if current < 0 {
+		current = len(choices) - 1
+	}
+	next := min(max(current+delta, 0), len(choices)-1)
+	return m.selectCommitAt(choices[next])
+}
+
+func (m *Model) selectCommitAt(selection int) tea.Cmd {
+	if selection <= 0 {
+		m.commitInfo = false
+	}
+	if selection == m.commit {
 		return nil
 	}
-	m.commit = next
+	m.commit = selection
+	if selection == -1 {
+		prev := m.parsed()
+		return func() tea.Msg {
+			return filesMsg{commit: selection, diff: prev.parse(m.uncommitted.files)}
+		}
+	}
 	svc, sha, prev := m.svc, m.commitSHA(), m.parsed()
 	return func() tea.Msg {
 		files, err := svc.Files(context.Background(), sha)
 		if err != nil {
-			return filesMsg{commit: next, err: err}
+			return filesMsg{commit: selection, err: err}
 		}
-		return filesMsg{commit: next, diff: prev.parse(files)}
+		return filesMsg{commit: selection, diff: prev.parse(files)}
 	}
+}
+
+func (m Model) commitChoices() []int {
+	choices := []int{0}
+	if len(m.uncommitted.files) > 0 {
+		choices = append(choices, -1)
+	}
+	for i := range m.commits {
+		choices = append(choices, i+1)
+	}
+	return choices
 }
 
 func (m *Model) selectFile(i int) {
@@ -1487,11 +1668,8 @@ func (m *Model) openEditor(target review.Comment) tea.Cmd {
 	if target.Path == "" {
 		return nil
 	}
-	area := textarea.New()
-	area.ShowLineNumbers = false
-	area.Prompt = ""
+	area := newTextarea()
 	area.KeyMap.InsertNewline = m.keys.Newline
-	area.Placeholder = "write it like you'd say it… markdown works"
 	area.SetWidth(m.editorWidth())
 	area.SetHeight(3)
 	cmd := area.Focus()
@@ -1865,8 +2043,8 @@ func (m Model) editorLines() []string {
 	case m.editor.edit:
 		right += " · edit"
 	}
-	lines := append([]string{top}, strings.Split(markdownText(m.editor.area, m.editor.mode() == "insert", m.editor.vimState, true), "\n")...)
-	lines = append(lines, hints(list))
+	lines := append([]string{top, ""}, strings.Split(markdownText(m.editor.area, m.editor.mode() == "insert", m.editor.vimState, true), "\n")...)
+	lines = append(lines, "", hints(list))
 	return commentBox(commentKinds[m.editor.kind], right, lines, m.diffWidth())
 }
 
@@ -1884,7 +2062,14 @@ func (m Model) leftWidth() int {
 	if m.hideTree {
 		return 0
 	}
-	return min(36, m.width/3)
+	limit := max(m.width-20, 1)
+	width := min(36, m.width/3)
+	if m.leftPaneWidth > 0 {
+		width = min(max(m.leftPaneWidth, min(18, limit)), limit)
+	}
+	additions, deletions := m.fileTotals()
+	needed := lipgloss.Width(fmt.Sprintf("+%d -%d", additions, deletions)) + 2
+	return min(max(width, needed), max(m.width-4, 1))
 }
 
 func (m Model) diffWidth() int {
@@ -1892,11 +2077,11 @@ func (m Model) diffWidth() int {
 }
 
 func (m Model) panesHeight() int {
-	return max(m.height-3-m.listHeight(), 0)
+	return max(m.height-paneTop-2-m.listHeight(), 0)
 }
 
 func (m Model) listHeight() int {
-	if !m.showList {
+	if !m.showList || m.tab != tabAgent {
 		return 0
 	}
 	return min(max(len(m.comments), 1), 8, max(m.height/3-2, 1)) + 2
@@ -1932,10 +2117,19 @@ func (m Model) diffHeight() int {
 	return max(m.panesHeight()-2, 0)
 }
 
-const commitsMax = 10
+const (
+	commitsMin = 10
+	commitsMax = 18
+)
 
 func (m Model) commitsHeight() int {
-	return min(len(m.commits)+3, max(min(m.panesHeight()/3, commitsMax), 3))
+	limit := max(m.panesHeight()-3, 1)
+	if m.commitPaneHeight > 0 {
+		return min(max(m.commitPaneHeight, min(3, limit)), limit)
+	}
+	defaultHeight := max(min(m.panesHeight()/3, commitsMax), min(commitsMin, limit))
+	neededHeight := max(len(m.commitChoices())+2, min(commitsMin, limit))
+	return min(neededHeight, defaultHeight, limit)
 }
 
 func (m Model) View() tea.View {
@@ -1962,12 +2156,13 @@ func (m Model) render() string {
 	if m.help {
 		panes = box("help · "+label(m.keys.Cancel)+" closes", "", m.helpLines(), m.width, m.panesHeight(), colorPrimary)
 	} else {
-		panes = box("continuous diff", m.rangeLabel(), m.diffLines(), m.width-m.leftWidth(), m.panesHeight(), focusColor(m.focus == focusDiff))
+		panes = box("diff", m.rangeLabel(), m.diffLines(), m.width-m.leftWidth(), m.panesHeight(), focusColor(m.focus == focusDiff))
 		if !m.hideTree {
 			files, _ := m.fileLines()
+			title, totals := m.explorerHeader()
 			left := lipgloss.JoinVertical(lipgloss.Left,
-				box("files", m.filesCounter(), files, m.leftWidth(), m.panesHeight()-m.commitsHeight(), focusColor(m.focus == focusFiles)),
-				box("commits", fmt.Sprintf("%d", len(m.commits)), m.commitLines(), m.leftWidth(), m.commitsHeight(), focusColor(m.focus == focusCommits)),
+				box(title, totals, files, m.leftWidth(), m.panesHeight()-m.commitsHeight(), focusColor(m.focus == focusFiles)),
+				box("commit history", fmt.Sprint(len(m.commitChoices())), m.commitLines(), m.leftWidth(), m.commitsHeight(), focusColor(m.focus == focusCommits)),
 			)
 			panes = lipgloss.JoinHorizontal(lipgloss.Top, left, panes)
 		}
@@ -1979,8 +2174,8 @@ func (m Model) render() string {
 		}
 	}
 	parts := []string{m.tabBar(), panes}
-	if m.showList && !m.help {
-		parts = append(parts, box("comments", fmt.Sprintf("%d", len(m.comments)), m.listLines(), m.width, m.listHeight(), focusColor(m.focus == focusComments)))
+	if m.listHeight() > 0 && !m.help {
+		parts = append(parts, box("review comments", fmt.Sprintf("%d", len(m.comments)), m.listLines(), m.width, m.listHeight(), focusColor(m.focus == focusComments)))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.statusLine(), ansiFit(m.footer(), m.width))...)
 }
@@ -2011,10 +2206,16 @@ func box(title, right string, lines []string, width, height int, accent color.Co
 		tail = " " + dimStyle.Render(right) + " "
 	}
 	fill := width - lipgloss.Width(head) - lipgloss.Width(tail) - 2
-	if fill < 0 {
-		tail, fill = "", max(width-lipgloss.Width(head)-2, 0)
+	var heading string
+	if fill < 0 && title == "" && right != "" {
+		heading = border.Render("╭") + ansiFit(right, width-2) + border.Render("╮")
+	} else {
+		if fill < 0 {
+			tail, fill = "", max(width-lipgloss.Width(head)-2, 0)
+		}
+		heading = ansiFit(head+border.Render(strings.Repeat("─", fill))+tail+border.Render("─╮"), width)
 	}
-	out := []string{ansiFit(head+border.Render(strings.Repeat("─", fill))+tail+border.Render("─╮"), width)}
+	out := []string{heading}
 	for i := range height - 2 {
 		line := ""
 		if i < len(lines) {
@@ -2049,50 +2250,74 @@ func (m Model) tabBar() string {
 		left += style.Render(" "+name+" ") + " "
 	}
 	right := dimStyle.Render("▌ ") + "revunk"
+	bar := ansiFit(left, m.width)
 	if gap := m.width - lipgloss.Width(left) - lipgloss.Width(right); gap > 0 {
-		return left + strings.Repeat(" ", gap) + right
+		bar = left + strings.Repeat(" ", gap) + right
 	}
-	return ansiFit(left, m.width)
+	return lipgloss.JoinVertical(lipgloss.Left, bar, strings.Repeat(" ", m.width))
 }
 
 func (m Model) rangeLabel() string {
-	if m.commit == 0 {
+	switch m.commit {
+	case -1:
+		return "working tree"
+	case 0:
 		return "vs " + m.base
+	default:
+		return m.commits[m.commit-1].Short()
 	}
-	return m.commits[m.commit-1].Short()
 }
 
-func (m Model) filesCounter() string {
-	if len(m.files) == 0 {
-		return "0/0"
-	}
+func (m Model) fileTotals() (int, int) {
 	additions, deletions := 0, 0
 	for _, f := range m.files {
 		additions += f.Additions
 		deletions += f.Deletions
 	}
-	return counts(additions, deletions, lipgloss.NewStyle()) + dimStyle.Render(fmt.Sprintf(" · %d/%d", m.fileCursor+1, len(m.files)))
+	return additions, deletions
+}
+
+func (m Model) explorerHeader() (string, string) {
+	additions, deletions := m.fileTotals()
+	title := "file explorer"
+	totals := counts(additions, deletions, lipgloss.NewStyle())
+	selection := dimStyle.Render(fmt.Sprintf(" · %d/%d", min(m.fileCursor+1, len(m.files)), len(m.files)))
+	if lipgloss.Width(title)+lipgloss.Width(totals+selection)+8 <= m.leftWidth() {
+		return title, totals + selection
+	}
+	room := max(m.leftWidth()-lipgloss.Width(totals)-8, 0)
+	return ansi.Truncate(title, room, "…"), totals
 }
 
 func (m Model) commitLines() []string {
 	inner := m.leftWidth() - 2
-	entries := []string{"all changes"}
-	for _, c := range m.commits {
-		entries = append(entries, c.Short()+" "+c.Subject)
-	}
-	lines := make([]string, len(entries))
-	for i, e := range entries {
-		if i == m.commit {
+	choices := m.commitChoices()
+	lines := make([]string, len(choices))
+	for i, choice := range choices {
+		var entry string
+		switch choice {
+		case -1:
+			entry = "uncommitted changes"
+		case 0:
+			entry = "all changes"
+		default:
+			c := m.commits[choice-1]
+			date := relativeDate(c.Date)
+			subject := ansi.Truncate(c.Short()+" "+c.Subject, max(inner-lipgloss.Width(date)-4, 1), "…")
+			entry = subject + " · " + date
+		}
+		if choice == m.commit {
 			style := lipgloss.NewStyle().Background(colorCursorline).Foreground(colorForeground)
 			if m.focus == focusCommits {
 				style = style.Foreground(colorPrimary)
 			}
-			lines[i] = fit(style.Render(" "+e), inner, style)
+			lines[i] = fit(style.Render(" "+entry), inner, style)
 			continue
 		}
-		lines[i] = " " + dimStyle.Render(e)
+		lines[i] = fit(" "+dimStyle.Render(entry), inner, lipgloss.NewStyle())
 	}
-	start := max(m.commit-(m.commitsHeight()-2)+1, 0)
+	selected := slices.Index(choices, m.commit)
+	start := max(selected-(m.commitsHeight()-2)+1, 0)
 	return lines[start:]
 }
 
@@ -2243,9 +2468,9 @@ func (m Model) diffLines() []string {
 func (m Model) modeChip() string {
 	name, c := "NORMAL", colorPrimary
 	switch {
-	case m.editing && m.editor.visual, m.modal.open && m.modal.visual:
+	case m.editing && m.editor.visual, m.modal.open && m.modal.mode() == "visual":
 		name, c = "VISUAL", colorThread
-	case m.editing && !m.editor.normal, m.modal.open && !m.modal.normal:
+	case m.editing && !m.editor.normal, m.modal.open && (m.modal.mode() == "insert" || m.modal.mode() == "" && m.modal.field() >= 0 && !m.modal.normal):
 		name, c = "INSERT", colorAdd
 	case m.searching:
 		name, c = "SEARCH", colorNote
@@ -2340,6 +2565,10 @@ func (m Model) helpLines() []string {
 		}
 	}
 	left, right := lines[:split], lines[split+1:]
+	if max(len(left), len(right)) > m.panesHeight()-2 {
+		left = slices.DeleteFunc(slices.Clone(left), func(line string) bool { return line == "" })
+		right = slices.DeleteFunc(slices.Clone(right), func(line string) bool { return line == "" })
+	}
 	half := (m.width - 2) / 2
 	out := make([]string, max(len(left), len(right)))
 	for i := range out {

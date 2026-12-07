@@ -128,6 +128,7 @@ func (c Comment) Answered() bool {
 type Source interface {
 	Commits(ctx context.Context) ([]Commit, error)
 	Files(ctx context.Context, commit string) ([]File, error)
+	UncommittedFiles(ctx context.Context) ([]File, error)
 }
 
 type Store interface {
@@ -349,6 +350,14 @@ func (s *Service) Files(ctx context.Context, commit string) ([]File, error) {
 	files, err := s.source.Files(ctx, commit)
 	if err != nil {
 		return nil, fmt.Errorf("fetch files for %s: %w", s.branch, err)
+	}
+	return files, nil
+}
+
+func (s *Service) UncommittedFiles(ctx context.Context) ([]File, error) {
+	files, err := s.source.UncommittedFiles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("fetch uncommitted files for %s: %w", s.branch, err)
 	}
 	return files, nil
 }

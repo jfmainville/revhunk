@@ -44,6 +44,116 @@ func TestCommitInfoShowsMetadataMessageAndFiles(t *testing.T) {
 	}
 }
 
+func TestWorkingTreeAndAllChangesHaveDistinctCommentIdentities(t *testing.T) {
+	source := fakeSource{
+		commits: []review.Commit{{SHA: "1111111aaaa", Subject: "change"}},
+		files: map[string][]review.File{
+			"":            {{Path: "all.go", Patch: "@@ -1 +1 @@\n-a\n+b"}},
+			"uncommitted": {{Path: "work.go", Patch: "@@ -1 +1 @@\n-c\n+d"}},
+		},
+	}
+	m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+	if got := m.commitSHA(); got != "" {
+		t.Fatalf("all changes identity = %q, want empty", got)
+	}
+	m, _ = press(t, m, "tab", "tab")
+	m, cmd := press(t, m, "j")
+	m = run(t, m, cmd)
+	if got := m.commitSHA(); got != workingTreeCommit {
+		t.Fatalf("working tree identity = %q, want %q", got, workingTreeCommit)
+	}
+	comment := review.Comment{Commit: workingTreeCommit, Path: "work.go", Body: "working tree note"}
+	if !m.visible(comment, "work.go") {
+		t.Fatal("a working-tree comment should be visible in the working-tree view")
+	}
+	comment.Commit = ""
+	if m.visible(comment, "work.go") {
+		t.Fatal("an all-changes comment should not appear in the working-tree view")
+	}
+}
+
+func TestWorkingTreeSelectionHighlightsSyntax(t *testing.T) {
+	source := fakeSource{
+		commits: []review.Commit{{SHA: "1111111aaaa", Subject: "change"}},
+		files: map[string][]review.File{
+			"":            {{Path: "all.go", Patch: "@@ -1 +1 @@\n-a\n+b"}},
+			"uncommitted": {{Path: "work.go", Patch: "@@ -1 +1,2 @@\n package main\n+func work() {}"}},
+		},
+	}
+	m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+	m, _ = press(t, m, "tab", "tab")
+	m, cmd := press(t, m, "j")
+	m = run(t, m, cmd)
+	if len(m.tokens) == 0 || len(m.tokens[0]) == 0 {
+		t.Fatalf("working-tree syntax highlighting was not parsed: %+v", m.tokens)
+	}
+}
+
+func TestCommitInfoNavigationChangesTheSelectedCommit(t *testing.T) {
+	source := fakeSource{
+		commits: []review.Commit{{SHA: "2222222bbbb", Subject: "newest"}, {SHA: "1111111aaaa", Subject: "older"}},
+		files:   map[string][]review.File{"2222222bbbb": nil, "1111111aaaa": nil},
+	}
+	m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+	m = selectFirstCommit(t, m)
+	m, _ = press(t, m, "K")
+	m, cmd := press(t, m, "j")
+	m = run(t, m, cmd)
+	if !m.commitInfo || m.commit != 2 || !strings.Contains(screen(m), "1111111aaaa") {
+		t.Fatalf("down should select the older commit details:\n%s", screen(m))
+	}
+	m, cmd = press(t, m, "k")
+	m = run(t, m, cmd)
+	if !m.commitInfo || m.commit != 1 || !strings.Contains(screen(m), "2222222bbbb") {
+		t.Fatalf("up should select the newer commit details:\n%s", screen(m))
+	}
+}
+
+func TestCommitInfoClosesWhenMovingToAllOrUncommittedChanges(t *testing.T) {
+	t.Run("all changes", func(t *testing.T) {
+		m := newModel(t, commitSource(nil), &fakeStore{viewed: map[string]string{}})
+		m = selectFirstCommit(t, m)
+		m, _ = press(t, m, "K")
+		m, cmd := press(t, m, "k")
+		m = run(t, m, cmd)
+		if m.commitInfo || m.commit != 0 || strings.Contains(screen(m), "commit details") {
+			t.Fatalf("commit details should close on all changes:\n%s", screen(m))
+		}
+	})
+
+	t.Run("uncommitted changes", func(t *testing.T) {
+		source := commitSource(nil)
+		source.files["uncommitted"] = []review.File{{Path: "work.go", Status: review.StatusModified, Additions: 1}}
+		m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+		m, _ = press(t, m, "tab", "tab")
+		m, cmd := press(t, m, "j", "j")
+		m = run(t, m, cmd)
+		m, _ = press(t, m, "K")
+		m, cmd = press(t, m, "k")
+		m = run(t, m, cmd)
+		if m.commitInfo || m.commit != -1 || m.rangeLabel() != "working tree" || strings.Contains(screen(m), "commit details") {
+			t.Fatalf("commit details should close on uncommitted changes:\n%s", screen(m))
+		}
+	})
+}
+
+func TestRelativeDateShowsReadableAges(t *testing.T) {
+	clock, old := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), now
+	now = func() time.Time { return clock }
+	defer func() { now = old }()
+
+	for date, want := range map[time.Time]string{
+		clock.Add(-30 * time.Second): "just now",
+		clock.Add(-2 * time.Hour):    "2 hours ago",
+		clock.Add(24 * time.Hour):    "in the future",
+		{}:                           "unknown",
+	} {
+		if got := relativeDate(date); got != want {
+			t.Errorf("relativeDate(%v) = %q, want %q", date, got, want)
+		}
+	}
+}
+
 func TestCommitInfoNeedsASelectedCommit(t *testing.T) {
 	m, _ := loaded(t)
 	m, _ = press(t, m, "K")

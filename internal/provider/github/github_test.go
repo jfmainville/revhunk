@@ -524,16 +524,19 @@ func TestReviewDeleteAndUpdate(t *testing.T) {
 
 func TestSourceReadsCommitsAndFilesAcrossPages(t *testing.T) {
 	f := &fakeGH{replies: []string{
-		`[{"sha":"aaa","commit":{"message":"first\n\nbody"}}][{"sha":"bbb","commit":{"message":"second"}}]`,
+		`[{"sha":"aaa","commit":{"message":"first\n\nbody","author":{"name":"Ada","date":"2026-01-02T03:04:05Z"}}}][{"sha":"bbb","commit":{"message":"second","author":{"name":"Lin","date":"2026-01-03T03:04:05Z"}}}]`,
 		`[{"filename":"a.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]` + "\n" + `[{"filename":"b.go","status":"removed","additions":0,"deletions":2}]`,
 		`{"files":[{"filename":"c.go","status":"renamed","additions":0,"deletions":0}]}`,
 	}}
 	s := Source{Client: f.client(), Repo: "o/r", Number: 7}
+	if dirty, err := s.UncommittedFiles(context.Background()); err != nil || len(dirty) != 0 {
+		t.Fatalf("UncommittedFiles = %+v, %v", dirty, err)
+	}
 	commits, err := s.Commits(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(commits, []review.Commit{{SHA: "aaa", Subject: "first"}, {SHA: "bbb", Subject: "second"}}) {
+	if len(commits) != 2 || commits[0].SHA != "bbb" || commits[0].Subject != "second" || commits[0].Author != "Lin" || commits[0].Date.IsZero() || commits[1].SHA != "aaa" || commits[1].Subject != "first" || commits[1].Author != "Ada" || commits[1].Date.IsZero() {
 		t.Fatalf("commits = %+v", commits)
 	}
 	files, err := s.Files(context.Background(), "")

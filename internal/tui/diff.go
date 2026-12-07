@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	gutterWidth = 9
-	lineGutter  = 10
+	gutterWidth = 14
+	lineGutter  = 15
 )
 
 type token struct {
@@ -267,16 +267,13 @@ func renderLine(l review.Line, tokens []token, width, part int, cursor, selected
 		numStyle = base.Foreground(colorPrimary)
 		bar = base.Foreground(colorPrimary).Render("▌")
 	}
-	num := number(l.New)
-	if l.Kind == review.LineRemoved {
-		num = number(l.Old)
-	}
+	oldNumber, newNumber := number(l.Old), number(l.New)
 	if part > 0 {
-		num, marker = "", " "
+		oldNumber, newNumber, marker = "", "", " "
 	}
 	var b strings.Builder
 	b.WriteString(bar)
-	b.WriteString(numStyle.Render(fmt.Sprintf(" %4s ", num)))
+	b.WriteString(numStyle.Render(fmt.Sprintf(" %4s %4s ", oldNumber, newNumber)))
 	b.WriteString(base.Foreground(markerColor).Render(marker + "  "))
 	for _, t := range wrapTokens(tokens, width)[part] {
 		b.WriteString(t.style.Inherit(base).Render(t.text))
@@ -285,7 +282,7 @@ func renderLine(l review.Line, tokens []token, width, part int, cursor, selected
 }
 
 func renderFileHeader(f review.File, viewed, collapsed, cursor bool, width int) string {
-	base := lipgloss.NewStyle().Background(colorPanel)
+	base := lipgloss.NewStyle().Background(colorPrimary).Foreground(colorOnPrimary)
 	arrow := iconExpanded
 	state := "unseen"
 	if collapsed {
@@ -296,10 +293,10 @@ func renderFileHeader(f review.File, viewed, collapsed, cursor bool, width int) 
 	}
 	bar := base.Render(" ")
 	if cursor {
-		bar = base.Foreground(colorPrimary).Render("▌")
+		bar = base.Render("▌")
 	}
-	left := bar + base.Foreground(colorDim).Render(arrow+" ") + statusStyle(f.Status).Inherit(base).Render(statusLetter(f.Status)) + base.Foreground(colorForeground).Bold(true).Render("  "+f.Path)
-	right := counts(f.Additions, f.Deletions, base) + base.Foreground(colorDim).Render("   "+state+" ")
+	left := bar + base.Render(arrow+" "+statusLetter(f.Status)) + base.Bold(true).Render("  "+f.Path)
+	right := base.Render(fmt.Sprintf("+%d -%d   %s ", f.Additions, f.Deletions, state))
 	gap := width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
 		return fit(left, width, base)

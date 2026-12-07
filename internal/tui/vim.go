@@ -881,6 +881,17 @@ func markdownLines(plain []string) ([][]token, []string) {
 	return e.tokens, e.rendered
 }
 
+func newTextarea() textarea.Model {
+	a := textarea.New()
+	a.ShowLineNumbers, a.Prompt, a.Placeholder = false, "", "start writing..."
+	styles := a.Styles()
+	styles.Focused.CursorLine = lipgloss.NewStyle()
+	styles.Focused.Placeholder = dimStyle
+	styles.Blurred.Placeholder = dimStyle
+	a.SetStyles(styles)
+	return a
+}
+
 func markdownText(a textarea.Model, insert bool, state vimState, active bool) string {
 	if active {
 		if selection, ok := state.selection(a); ok {
@@ -947,7 +958,22 @@ func renderTokenLines(tokens [][]token) []string {
 
 func markdownView(a textarea.Model, insert bool, selections ...vimSelection) string {
 	if a.Value() == "" {
-		return a.View()
+		if !insert {
+			return a.View()
+		}
+		a.SetVirtualCursor(false)
+		view, cursor := a.View(), a.Cursor()
+		if cursor == nil {
+			return view
+		}
+		lines := strings.Split(view, "\n")
+		if cursor.Y < 0 || cursor.Y >= len(lines) {
+			return view
+		}
+		line := lines[cursor.Y]
+		cell := ansi.Truncate(ansi.Strip(ansi.TruncateLeft(line, cursor.X, "")), 1, "")
+		lines[cursor.Y] = ansi.Truncate(line, cursor.X, "") + a.Styles().Focused.Placeholder.Render(mark(cell)) + ansi.TruncateLeft(line, cursor.X+1, "")
+		return strings.Join(lines, "\n")
 	}
 	a.SetVirtualCursor(false)
 	cursor := a.Cursor()
@@ -1036,5 +1062,9 @@ func fieldView(f textinput.Model) string {
 		return view
 	}
 	cell := ansi.Truncate(ansi.Strip(ansi.TruncateLeft(view, c.X, "")), 1, "")
-	return ansi.Truncate(view, c.X, "") + mark(cell) + ansi.TruncateLeft(view, c.X+1, "")
+	cursor := mark(cell)
+	if f.Value() == "" {
+		cursor = f.Styles().Focused.Placeholder.Render(cursor)
+	}
+	return ansi.Truncate(view, c.X, "") + cursor + ansi.TruncateLeft(view, c.X+1, "")
 }

@@ -108,7 +108,8 @@ func run(args []string) error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		model = model.WithAgent(cfg.Agent, func(name string) error { return config.SetAgent(path, name) })
-		_, err = tea.NewProgram(model).Run()
+		responsive, mouse := tui.WithResponsiveMouse(model)
+		_, err = tea.NewProgram(responsive, mouse).Run()
 		return err
 	case "reply":
 		if flags.NArg() < 3 {

@@ -27,6 +27,10 @@ func (f *fakeSource) Files(_ context.Context, commit string) ([]review.File, err
 	return f.files[commit], f.err
 }
 
+func (f *fakeSource) UncommittedFiles(context.Context) ([]review.File, error) {
+	return f.files["uncommitted"], f.err
+}
+
 type failingStore struct {
 	viewedErr, setErr error
 }
@@ -128,6 +132,9 @@ func TestCommitsAndFilesWrapSourceErrors(t *testing.T) {
 	if _, err := svc.Files(context.Background(), ""); !errors.Is(err, sourceErr) {
 		t.Fatalf("Files: got %v", err)
 	}
+	if _, err := svc.UncommittedFiles(context.Background()); !errors.Is(err, sourceErr) {
+		t.Fatalf("UncommittedFiles: got %v", err)
+	}
 	if _, err := svc.ToggleViewed(context.Background(), "a.go"); !errors.Is(err, sourceErr) {
 		t.Fatalf("ToggleViewed: got %v", err)
 	}
@@ -136,7 +143,8 @@ func TestCommitsAndFilesWrapSourceErrors(t *testing.T) {
 func TestCommitsAndFilesReturnSourceData(t *testing.T) {
 	commits := []review.Commit{{SHA: "a1", Subject: "first"}}
 	files := []review.File{{Path: "a.go"}}
-	svc := review.NewService(&fakeSource{commits: commits, files: map[string][]review.File{"a1": files}}, newStore(t), nil, "feature")
+	uncommitted := []review.File{{Path: "work.go"}}
+	svc := review.NewService(&fakeSource{commits: commits, files: map[string][]review.File{"a1": files, "uncommitted": uncommitted}}, newStore(t), nil, "feature")
 
 	gotCommits, err := svc.Commits(context.Background())
 	if err != nil || !reflect.DeepEqual(gotCommits, commits) {
@@ -145,6 +153,10 @@ func TestCommitsAndFilesReturnSourceData(t *testing.T) {
 	gotFiles, err := svc.Files(context.Background(), "a1")
 	if err != nil || !reflect.DeepEqual(gotFiles, files) {
 		t.Fatalf("Files = %v, %v", gotFiles, err)
+	}
+	gotUncommitted, err := svc.UncommittedFiles(context.Background())
+	if err != nil || !reflect.DeepEqual(gotUncommitted, uncommitted) {
+		t.Fatalf("UncommittedFiles = %v, %v", gotUncommitted, err)
 	}
 	if svc.Branch() != "feature" {
 		t.Fatalf("Branch = %q", svc.Branch())
