@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 func CheckoutPullRequest(ctx context.Context, dir string, pr review.PullRequest) error {

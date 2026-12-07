@@ -12,7 +12,7 @@ import (
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 const (

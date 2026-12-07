@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 func fakeTuios(t *testing.T, body string) string {

@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 type Tuios struct {

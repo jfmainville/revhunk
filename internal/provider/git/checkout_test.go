@@ -6,13 +6,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 func pullRequestRepo(t *testing.T) (dir, head string) {
 	t.Helper()
 	dir = repo(t)
-	remote := filepath.Join(t.TempDir(), "acme", "revunk")
+	remote := filepath.Join(t.TempDir(), "acme", "revhunk")
 	if err := os.MkdirAll(remote, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func pullRequestRepo(t *testing.T) (dir, head string) {
 	return dir, head
 }
 
-var pullRequest = review.PullRequest{Repo: "acme/revunk", Number: 7, Head: "reviewed"}
+var pullRequest = review.PullRequest{Repo: "acme/revhunk", Number: 7, Head: "reviewed"}
 
 func TestCheckoutPullRequest_createsBranchAtHead(t *testing.T) {
 	dir, head := pullRequestRepo(t)
@@ -111,18 +111,18 @@ func TestSameRepo(t *testing.T) {
 		name, remote string
 		want         bool
 	}{
-		{"https with suffix", "https://github.com/acme/revunk.git", true},
-		{"ssh with suffix", "git@github.com:acme/revunk.git", true},
-		{"trailing newline", "https://github.com/acme/revunk\n", true},
-		{"case differs", "https://github.com/Acme/Revunk", true},
-		{"other name", "https://github.com/acme/revunk-fork.git", false},
-		{"other owner", "https://github.com/other/revunk.git", false},
+		{"https with suffix", "https://github.com/acme/revhunk.git", true},
+		{"ssh with suffix", "git@github.com:acme/revhunk.git", true},
+		{"trailing newline", "https://github.com/acme/revhunk\n", true},
+		{"case differs", "https://github.com/Acme/Revhunk", true},
+		{"other name", "https://github.com/acme/revhunk-fork.git", false},
+		{"other owner", "https://github.com/other/revhunk.git", false},
 		{"empty", "", false},
-		{"single segment", "revunk", false},
+		{"single segment", "revhunk", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := sameRepo(tt.remote, "acme/revunk"); got != tt.want {
+			if got := sameRepo(tt.remote, "acme/revhunk"); got != tt.want {
 				t.Fatalf("sameRepo(%q) = %v, want %v", tt.remote, got, tt.want)
 			}
 		})

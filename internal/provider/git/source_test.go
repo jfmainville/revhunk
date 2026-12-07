@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 func repo(t *testing.T) string {
@@ -153,9 +153,9 @@ func TestErrorsIncludeGitMessage(t *testing.T) {
 
 func TestRepoReadsOriginName(t *testing.T) {
 	dir := repo(t)
-	git(t, dir, "remote", "add", "origin", "git@github.com:acme/revunk.git")
-	if got := Repo(context.Background(), dir); got != "acme/revunk" {
-		t.Fatalf("Repo() = %q, want acme/revunk", got)
+	git(t, dir, "remote", "add", "origin", "git@github.com:acme/revhunk.git")
+	if got := Repo(context.Background(), dir); got != "acme/revhunk" {
+		t.Fatalf("Repo() = %q, want acme/revhunk", got)
 	}
 }
 
@@ -201,7 +201,7 @@ func TestBranchDefaultBaseAndStatePath(t *testing.T) {
 		t.Fatalf("DefaultBase with origin = %q", base)
 	}
 	path, err := StatePath(ctx, dir)
-	if err != nil || path != filepath.Join(dir, ".git", "revunk.json") {
+	if err != nil || path != filepath.Join(dir, ".git", "revhunk.json") {
 		t.Fatalf("StatePath = %q, %v", path, err)
 	}
 	if _, err := StatePath(ctx, t.TempDir()); err == nil {

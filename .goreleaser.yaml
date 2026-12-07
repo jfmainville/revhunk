@@ -1,7 +1,7 @@
 version: 2
 
 builds:
-  - main: ./cmd/revunk
+  - main: ./cmd/revhunk
     env:
       - CGO_ENABLED=0
     goos:
@@ -20,8 +20,8 @@ archives:
       - tar.gz
 
 nfpms:
-  - package_name: revunk
-    homepage: https://github.com/jfmainville/revunk
+  - package_name: revhunk
+    homepage: https://github.com/jfmainville/revhunk
     maintainer: Jean-Frederic Mainville
     description: AI Agent and Pull Request management tool.
     license: MIT

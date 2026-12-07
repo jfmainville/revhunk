@@ -1,4 +1,4 @@
-module github.com/jfmainville/revunk
+module github.com/jfmainville/revhunk
 
 go 1.26.0
 

@@ -15,19 +15,19 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/jfmainville/revunk/internal/agent"
-	"github.com/jfmainville/revunk/internal/config"
-	"github.com/jfmainville/revunk/internal/provider/git"
-	"github.com/jfmainville/revunk/internal/provider/github"
-	"github.com/jfmainville/revunk/internal/review"
-	"github.com/jfmainville/revunk/internal/store"
-	"github.com/jfmainville/revunk/internal/tui"
-	"github.com/jfmainville/revunk/internal/upgrade"
+	"github.com/jfmainville/revhunk/internal/agent"
+	"github.com/jfmainville/revhunk/internal/config"
+	"github.com/jfmainville/revhunk/internal/provider/git"
+	"github.com/jfmainville/revhunk/internal/provider/github"
+	"github.com/jfmainville/revhunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/store"
+	"github.com/jfmainville/revhunk/internal/tui"
+	"github.com/jfmainville/revhunk/internal/upgrade"
 )
 
 var version = "dev"
 
-const usage = `Usage: revunk [-base <branch>] [-cleanup] [-version] [command]
+const usage = `Usage: revhunk [-base <branch>] [-cleanup] [-version] [command]
 
 Reviews the commits on the current git branch against its base branch.
 
@@ -37,20 +37,20 @@ Commands:
 
 Flags:
   -base     Branch to compare against (default: config base, else origin's default branch, else main)
-  -cleanup  Delete .git/revunk.json, every saved comment and viewed file, then exit
+  -cleanup  Delete .git/revhunk.json, every saved comment and viewed file, then exit
   -leader   Key that starts leader sequences, such as <leader> e for the explorer (default: config leader, else space)
   -version  Print the version, then exit
 `
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "revunk:", err)
+		fmt.Fprintln(os.Stderr, "revhunk:", err)
 		os.Exit(1)
 	}
 }
 
 func run(args []string) error {
-	flags := flag.NewFlagSet("revunk", flag.ContinueOnError)
+	flags := flag.NewFlagSet("revhunk", flag.ContinueOnError)
 	flags.Usage = func() { fmt.Fprint(flags.Output(), usage) }
 	base := flags.String("base", "", "")
 	cleanup := flags.Bool("cleanup", false, "")
@@ -63,14 +63,14 @@ func run(args []string) error {
 		return err
 	}
 	if *showVersion {
-		fmt.Println("revunk", version)
+		fmt.Println("revhunk", version)
 		return nil
 	}
 	if *cleanup {
 		ctx := context.Background()
 		root, err := git.Root(ctx, ".")
 		if err != nil {
-			return fmt.Errorf("run revunk inside a git repository: %w", err)
+			return fmt.Errorf("run revhunk inside a git repository: %w", err)
 		}
 		path, err := git.StatePath(ctx, root)
 		if err != nil {
@@ -113,7 +113,7 @@ func run(args []string) error {
 		return err
 	case "reply":
 		if flags.NArg() < 3 {
-			return errors.New("usage: revunk reply <id> <text>")
+			return errors.New("usage: revhunk reply <id> <text>")
 		}
 		cfg, _, err := loadConfig()
 		if err != nil {
@@ -140,8 +140,8 @@ func run(args []string) error {
 		}
 		up := upgrade.Updater{
 			HTTP:        &http.Client{Timeout: 5 * time.Minute},
-			APIURL:      "https://api.github.com/repos/jfmainville/revunk",
-			DownloadURL: "https://github.com/jfmainville/revunk",
+			APIURL:      "https://api.github.com/repos/jfmainville/revhunk",
+			DownloadURL: "https://github.com/jfmainville/revhunk",
 		}
 		return up.Run(context.Background(), exe, version, os.Stdout)
 	case "help":
@@ -189,7 +189,7 @@ func pullRequestReview(client github.Client, st review.Store) func(review.PullRe
 func service(ctx context.Context, dir, base string) (*review.Service, *store.JSON, string, string, error) {
 	root, err := git.Root(ctx, dir)
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("run revunk inside a git repository: %w", err)
+		return nil, nil, "", "", fmt.Errorf("run revhunk inside a git repository: %w", err)
 	}
 	branch, err := git.Branch(ctx, root)
 	if err != nil {

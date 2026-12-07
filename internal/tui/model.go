@@ -23,7 +23,7 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 const paneTop = 2
@@ -2249,7 +2249,7 @@ func (m Model) tabBar() string {
 		}
 		left += style.Render(" "+name+" ") + " "
 	}
-	right := dimStyle.Render("▌ ") + "revunk"
+	right := dimStyle.Render("▌ ") + "revhunk"
 	bar := ansiFit(left, m.width)
 	if gap := m.width - lipgloss.Width(left) - lipgloss.Width(right); gap > 0 {
 		bar = left + strings.Repeat(" ", gap) + right

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 type Source struct {
@@ -192,5 +192,5 @@ func StatePath(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(out) + "/revunk.json", nil
+	return strings.TrimSpace(out) + "/revhunk.json", nil
 }
