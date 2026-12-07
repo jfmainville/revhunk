@@ -199,7 +199,7 @@ func TestLoadedScreenMatchesDesignLayout(t *testing.T) {
 	if strings.Contains(out, "local changes on") {
 		t.Fatal("the top bar should only show the tab")
 	}
-	if !strings.Contains(out, "│     1    package main") || !strings.Contains(out, "     2 -  func old() {}") || !strings.Contains(out, "     2 +  func a() {}") || strings.Contains(out, "1    1") {
+	if !strings.Contains(out, "│     1    1    package main") || !strings.Contains(out, "     2      -  func old() {}") || !strings.Contains(out, "          2 +  func a() {}") || !strings.Contains(out, "     3    4    // end") {
 		t.Fatalf("diff lines missing numbers or markers:\n%s", out)
 	}
 }
@@ -212,6 +212,40 @@ func TestMainTabsHaveVerticalSpacing(t *testing.T) {
 		if len(lines) != paneTop || strings.TrimSpace(lines[1]) != "" {
 			t.Fatalf("tab bar should have a blank row below it, got %q", lines)
 		}
+	}
+}
+
+func TestDiffLineShowsOldAndNewNumbers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line review.Line
+		want string
+	}{
+		{"context", review.Line{Kind: review.LineContext, Old: 42, New: 45, Text: "same"}, "   42   45    same"},
+		{"removed", review.Line{Kind: review.LineRemoved, Old: 43, Text: "old"}, "   43      -  old"},
+		{"added", review.Line{Kind: review.LineAdded, New: 46, Text: "new"}, "        46 +  new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := ansi.Strip(renderLine(tc.line, plainTokens([]review.Line{tc.line})[0], 40, 0, false, false))
+			if !strings.Contains(line, tc.want) {
+				t.Fatalf("line = %q, want %q", line, tc.want)
+			}
+		})
+	}
+}
+
+func TestWrappedDiffLineKeepsBothNumberColumnsAligned(t *testing.T) {
+	line := review.Line{Kind: review.LineAdded, New: 42, Text: "abcdefghij"}
+	tokens := plainTokens([]review.Line{line})[0]
+	width := lineGutter + 5
+	parts := wrapTokens(tokens, width)
+	if len(parts) != 2 {
+		t.Fatalf("expected two wrapped rows, got %d", len(parts))
+	}
+	first := ansi.Strip(renderLine(line, tokens, width, 0, false, false))
+	second := ansi.Strip(renderLine(line, tokens, width, 1, false, false))
+	if lipgloss.Width(first) != width || lipgloss.Width(second) != width || !strings.HasSuffix(first, "+  abcde") || !strings.HasSuffix(second, strings.Repeat(" ", lineGutter)+"fghij") {
+		t.Fatalf("wrapped rows are misaligned: %q, %q", first, second)
 	}
 }
 

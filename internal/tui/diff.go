@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	gutterWidth = 9
-	lineGutter  = 10
+	gutterWidth = 14
+	lineGutter  = 15
 )
 
 type token struct {
@@ -267,16 +267,13 @@ func renderLine(l review.Line, tokens []token, width, part int, cursor, selected
 		numStyle = base.Foreground(colorPrimary)
 		bar = base.Foreground(colorPrimary).Render("▌")
 	}
-	num := number(l.New)
-	if l.Kind == review.LineRemoved {
-		num = number(l.Old)
-	}
+	oldNumber, newNumber := number(l.Old), number(l.New)
 	if part > 0 {
-		num, marker = "", " "
+		oldNumber, newNumber, marker = "", "", " "
 	}
 	var b strings.Builder
 	b.WriteString(bar)
-	b.WriteString(numStyle.Render(fmt.Sprintf(" %4s ", num)))
+	b.WriteString(numStyle.Render(fmt.Sprintf(" %4s %4s ", oldNumber, newNumber)))
 	b.WriteString(base.Foreground(markerColor).Render(marker + "  "))
 	for _, t := range wrapTokens(tokens, width)[part] {
 		b.WriteString(t.style.Inherit(base).Render(t.text))
