@@ -1714,7 +1714,9 @@ func (m Model) detailLines(pr review.PullRequest, width int) ([]string, []int) {
 		state := " " + lipgloss.NewStyle().Foreground(colorOnPrimary).Background(s.color).Render(" "+s.icon+" "+stateName(pr)+" ")
 		lines = append(lines,
 			" "+lipgloss.NewStyle().Bold(true).Foreground(colorForeground).Render(pr.Title),
+			"",
 			state,
+			"",
 			" "+counts(pr.Additions, pr.Deletions, lipgloss.NewStyle())+dimStyle.Render(fmt.Sprintf(" · %d files · %d commits", pr.ChangedFiles, len(pr.Commits))),
 			"",
 			field("assignees", mentions(pr.Assignees)),
@@ -1989,6 +1991,7 @@ func (m Model) pullsMouse(msg tea.Msg) (tea.Model, tea.Cmd) {
 	pr, _ := m.selectedPR()
 	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
+		msg.Y -= paneTop - 1
 		if msg.Button != tea.MouseLeft || msg.Y < 1 || msg.Y > m.panesHeight() {
 			return m, nil
 		}

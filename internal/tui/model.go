@@ -26,6 +26,8 @@ import (
 	"github.com/jfmainville/revunk/internal/review"
 )
 
+const paneTop = 2
+
 type focusArea int
 
 const (
@@ -514,7 +516,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.Button == tea.MouseLeft && m.dragFrom >= 0 {
-			m.drag(msg.Y - 2)
+			m.drag(msg.Y - paneTop - 1)
 		}
 	case tea.MouseReleaseMsg:
 		m.dragFrom, m.resizeAxis = -1, resizeNone
@@ -827,7 +829,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cycleFocus(-1)
 	case is(key, k.Edit):
 		return m, m.editComment()
-	case is(key, k.Comments):
+	case is(key, k.Comments) && m.tab == tabAgent:
 		m.showList = !m.showList
 		m.focus = focusComments
 		if !m.showList {
@@ -1147,7 +1149,7 @@ func (m *Model) injectSuggestion() {
 }
 
 func (m Model) areaAt(x, y int) (focusArea, int) {
-	top := 1
+	top := paneTop
 	switch {
 	case y >= top+m.panesHeight():
 		return focusComments, y - top - m.panesHeight() - 1
@@ -1161,7 +1163,7 @@ func (m Model) areaAt(x, y int) (focusArea, int) {
 
 func (m *Model) click(x, y int) tea.Cmd {
 	area, i := m.areaAt(x, y)
-	if y < 1 || (area == focusComments && !m.showList) {
+	if y < paneTop || (area == focusComments && !m.showList) {
 		return nil
 	}
 	inner := map[focusArea]int{focusCommits: m.commitsHeight(), focusFiles: m.panesHeight() - m.commitsHeight(), focusDiff: m.panesHeight(), focusComments: m.listHeight()}[area] - 2
@@ -1206,7 +1208,7 @@ func (m *Model) click(x, y int) tea.Cmd {
 
 func (m *Model) scroll(x, y, step int) tea.Cmd {
 	area, _ := m.areaAt(x, y)
-	if y < 1 || (area == focusComments && !m.showList) {
+	if y < paneTop || (area == focusComments && !m.showList) {
 		return nil
 	}
 	m.focus = area
@@ -1311,14 +1313,14 @@ func (m *Model) resize(seq string) {
 
 func (m *Model) startResize(x, y int) bool {
 	left := m.leftWidth()
-	if left == 0 || y < 1 || y > m.panesHeight() {
+	if left == 0 || y < paneTop || y >= paneTop+m.panesHeight() {
 		return false
 	}
 	if x >= left-1 && x <= left {
 		m.resizeAxis, m.resizeOffset = resizeColumns, x-left+1
 		return true
 	}
-	fileHeight := m.panesHeight() - m.commitsHeight()
+	fileHeight := paneTop - 1 + m.panesHeight() - m.commitsHeight()
 	if x >= 0 && x < left && (y == fileHeight || y == fileHeight+1) {
 		m.resizeAxis, m.resizeOffset = resizeRows, y-fileHeight
 		return true
@@ -1333,7 +1335,7 @@ func (m *Model) resizeAt(x, y int) {
 		m.leftPaneWidth = min(max(x+1-m.resizeOffset, min(18, limit)), limit)
 	case resizeRows:
 		limit := max(m.panesHeight()-3, 1)
-		m.commitPaneHeight = min(max(m.panesHeight()-y+m.resizeOffset, min(3, limit)), limit)
+		m.commitPaneHeight = min(max(paneTop-1+m.panesHeight()-y+m.resizeOffset, min(3, limit)), limit)
 	}
 	m.relayout()
 }
@@ -2067,11 +2069,11 @@ func (m Model) diffWidth() int {
 }
 
 func (m Model) panesHeight() int {
-	return max(m.height-3-m.listHeight(), 0)
+	return max(m.height-paneTop-2-m.listHeight(), 0)
 }
 
 func (m Model) listHeight() int {
-	if !m.showList {
+	if !m.showList || m.tab != tabAgent {
 		return 0
 	}
 	return min(max(len(m.comments), 1), 8, max(m.height/3-2, 1)) + 2
@@ -2163,7 +2165,7 @@ func (m Model) render() string {
 		}
 	}
 	parts := []string{m.tabBar(), panes}
-	if m.showList && !m.help {
+	if m.listHeight() > 0 && !m.help {
 		parts = append(parts, box("review comments", fmt.Sprintf("%d", len(m.comments)), m.listLines(), m.width, m.listHeight(), focusColor(m.focus == focusComments)))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.statusLine(), ansiFit(m.footer(), m.width))...)
@@ -2233,10 +2235,11 @@ func (m Model) tabBar() string {
 		left += style.Render(" "+name+" ") + " "
 	}
 	right := dimStyle.Render("▌ ") + "revunk"
+	bar := ansiFit(left, m.width)
 	if gap := m.width - lipgloss.Width(left) - lipgloss.Width(right); gap > 0 {
-		return left + strings.Repeat(" ", gap) + right
+		bar = left + strings.Repeat(" ", gap) + right
 	}
-	return ansiFit(left, m.width)
+	return lipgloss.JoinVertical(lipgloss.Left, bar, strings.Repeat(" ", m.width))
 }
 
 func (m Model) rangeLabel() string {
@@ -2536,6 +2539,10 @@ func (m Model) helpLines() []string {
 		}
 	}
 	left, right := lines[:split], lines[split+1:]
+	if max(len(left), len(right)) > m.panesHeight()-2 {
+		left = slices.DeleteFunc(slices.Clone(left), func(line string) bool { return line == "" })
+		right = slices.DeleteFunc(slices.Clone(right), func(line string) bool { return line == "" })
+	}
 	half := (m.width - 2) / 2
 	out := make([]string, max(len(left), len(right)))
 	for i := range out {

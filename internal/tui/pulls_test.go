@@ -253,6 +253,29 @@ func pullsModel(t *testing.T) (Model, *fakeHost) {
 	return pressRun(t, m, "2"), host
 }
 
+func TestAgentCommentsDoNotShrinkPullRequestView(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = pressRun(t, m, "1", "t")
+	if !m.showList || m.listHeight() == 0 || !strings.Contains(screen(m), "review comments") {
+		t.Fatal("the Agent comment pane should be visible")
+	}
+	m = pressRun(t, m, "2")
+	if m.listHeight() != 0 || m.panesHeight() != m.height-paneTop-2 || strings.Contains(screen(m), "review comments") {
+		t.Fatalf("Agent comments should not reduce Pull Request height:\n%s", screen(m))
+	}
+	if lipgloss.Height(m.render()) != m.height {
+		t.Fatalf("Pull Request view height = %d, want %d", lipgloss.Height(m.render()), m.height)
+	}
+	m = pressRun(t, m, "1")
+	if !m.showList || m.listHeight() == 0 || !strings.Contains(screen(m), "review comments") {
+		t.Fatal("the Agent comment pane should be restored when returning")
+	}
+	m = pressRun(t, m, "2", "g", "d", "t")
+	if m.diff == nil || m.diff.showList || m.diff.listHeight() != 0 || strings.Contains(screen(m), "review comments") {
+		t.Fatal("the Pull Request review diff should not open the Agent comment pane")
+	}
+}
+
 func TestPullsTabListsPullRequestsWithDetails(t *testing.T) {
 	m, host := pullsModel(t)
 	if m.tab != tabPulls || !host.has("list assignee:@me") || !host.has("detail o/r#7") || host.has("detail o/s#8") {
@@ -276,8 +299,11 @@ func TestPullsTabListsPullRequestsWithDetails(t *testing.T) {
 		plain = append(plain, strings.TrimSpace(ansi.Strip(l)))
 	}
 	chip := lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorAdd).Render(" \uf407 OPEN ")
-	if !strings.Contains(detail[1], chip) {
-		t.Fatalf("an open state should be a green chip: %q", detail[1])
+	if plain[1] != "" || plain[3] != "" || !strings.Contains(plain[0], pr.Title) || !strings.Contains(plain[4], "+10 -2") {
+		t.Fatalf("title, status and change counts should have blank rows between them: %q", plain[:5])
+	}
+	if !strings.Contains(detail[2], chip) {
+		t.Fatalf("an open state should be a green chip: %q", detail[2])
 	}
 	for _, name := range []string{"assignees", "reviewers", "labels", "checks", "description"} {
 		i := slices.IndexFunc(plain, func(l string) bool { return strings.HasPrefix(l, name) })
@@ -1229,7 +1255,7 @@ func TestCommentsTabSelectsCommentsByKeyAndClick(t *testing.T) {
 		t.Fatalf("j should move the mark to the next comment, item=%d", m.pulls.item)
 	}
 	_, starts := m.detailLines(pr, m.sidebarWidth()-2)
-	if m, _ = click(t, m, m.pullsWidth()+4, 4+starts[0]-m.pulls.scroll+1); m.pulls.item != 0 {
+	if m, _ = click(t, m, m.pullsWidth()+4, paneTop+3+starts[0]-m.pulls.scroll+1); m.pulls.item != 0 {
 		t.Fatalf("clicking the first comment should select it, item=%d", m.pulls.item)
 	}
 	m = pressRun(t, m, "r")
@@ -1237,7 +1263,7 @@ func TestCommentsTabSelectsCommentsByKeyAndClick(t *testing.T) {
 		t.Fatalf("r should reply to the clicked comment:\n%s", screen(m))
 	}
 	m = pressRun(t, m, "esc", "esc")
-	if m, _ = click(t, m, m.pullsWidth()+4, 4+starts[1]-m.pulls.scroll); m.pulls.item != 1 {
+	if m, _ = click(t, m, m.pullsWidth()+4, paneTop+3+starts[1]-m.pulls.scroll); m.pulls.item != 1 {
 		t.Fatalf("clicking the second comment should select it, item=%d", m.pulls.item)
 	}
 	if m = pressRun(t, m, "+"); !strings.Contains(screen(m), "react to @bob") {
@@ -1253,17 +1279,17 @@ func TestClickingDetailTabsOpensThem(t *testing.T) {
 	m, _ := pullsModel(t)
 	x := m.pullsWidth() + 1
 	m.pulls.scroll = 4
-	if m, _ = click(t, m, x+len(" Overview  Activity  C"), 2); m.pulls.section != tabComments || m.pulls.scroll != 0 || !m.pulls.sidebar {
+	if m, _ = click(t, m, x+len(" Overview  Activity  C"), paneTop+1); m.pulls.section != tabComments || m.pulls.scroll != 0 || !m.pulls.sidebar {
 		t.Fatalf("clicking Comments should open it, section=%d", m.pulls.section)
 	}
-	if m, _ = click(t, m, x, 2); m.pulls.section != 0 {
+	if m, _ = click(t, m, x, paneTop+1); m.pulls.section != 0 {
 		t.Fatal("clicking Overview should open it")
 	}
-	if m, _ = click(t, m, x+len(" Overview  Activity  C"), 3); m.pulls.section != 0 {
+	if m, _ = click(t, m, x+len(" Overview  Activity  C"), paneTop+2); m.pulls.section != 0 {
 		t.Fatal("clicks below the tabs should not switch them")
 	}
 	m = update(t, m, tea.WindowSizeMsg{Width: 200, Height: 40})
-	if m, _ = click(t, m, m.width-2, 2); m.pulls.section != 0 {
+	if m, _ = click(t, m, m.width-2, paneTop+1); m.pulls.section != 0 {
 		t.Fatal("clicks past the last tab should not switch them")
 	}
 }
@@ -2222,8 +2248,8 @@ func TestDraftActionsToggleTheDraftState(t *testing.T) {
 		t.Fatalf("convert to draft should call GitHub and reload, calls=%q notice=%q", host.calls, m.notice)
 	}
 	detail, _ := m.detailLines(host.details["o/r#7"], 80)
-	if !strings.Contains(detail[1], chip) || strings.Contains(ansi.Strip(detail[1]), "OPEN") || strings.Contains(ansi.Strip(detail[1]), "· draft") {
-		t.Fatalf("a draft should show a gray DRAFT chip instead of OPEN: %q", detail[1])
+	if !strings.Contains(detail[2], chip) || strings.Contains(ansi.Strip(detail[2]), "OPEN") || strings.Contains(ansi.Strip(detail[2]), "· draft") {
+		t.Fatalf("a draft should show a gray DRAFT chip instead of OPEN: %q", detail[2])
 	}
 	if raw := m.View().Content; !strings.Contains(raw, lipgloss.NewStyle().Background(colorCursorline).Foreground(colorDim).Render(iconDraft)) {
 		t.Fatalf("the list should switch to the gray draft icon:\n%s", raw)
@@ -2268,12 +2294,12 @@ func TestDraggingSelectsLinesInTheReviewDiff(t *testing.T) {
 	m, _ := pullsModel(t)
 	m = pressRun(t, m, "g", "d")
 	first, second := rowOf(t, *m.diff, rowLine, 1, 1), rowOf(t, *m.diff, rowLine, 1, 2)
-	m = update(t, m, tea.MouseClickMsg{X: 60, Y: first + 2, Button: tea.MouseLeft})
-	m = update(t, m, tea.MouseMotionMsg{X: 60, Y: second + 2, Button: tea.MouseLeft})
+	m = update(t, m, tea.MouseClickMsg{X: 60, Y: first + paneTop + 1, Button: tea.MouseLeft})
+	m = update(t, m, tea.MouseMotionMsg{X: 60, Y: second + paneTop + 1, Button: tea.MouseLeft})
 	if m.diff.anchor != first || m.diff.cursor != second {
 		t.Fatalf("dragging in the review diff should select lines, anchor=%d cursor=%d", m.diff.anchor, m.diff.cursor)
 	}
-	if m = update(t, m, tea.MouseReleaseMsg{X: 60, Y: second + 2, Button: tea.MouseLeft}); m.diff.dragFrom != -1 {
+	if m = update(t, m, tea.MouseReleaseMsg{X: 60, Y: second + paneTop + 1, Button: tea.MouseLeft}); m.diff.dragFrom != -1 {
 		t.Fatal("releasing should end the drag in the review diff")
 	}
 }

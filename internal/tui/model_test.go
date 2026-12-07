@@ -204,6 +204,17 @@ func TestLoadedScreenMatchesDesignLayout(t *testing.T) {
 	}
 }
 
+func TestMainTabsHaveVerticalSpacing(t *testing.T) {
+	m, _ := loaded(t)
+	for _, tab := range []int{tabAgent, tabPulls} {
+		m.tab = tab
+		lines := strings.Split(ansi.Strip(m.tabBar()), "\n")
+		if len(lines) != paneTop || strings.TrimSpace(lines[1]) != "" {
+			t.Fatalf("tab bar should have a blank row below it, got %q", lines)
+		}
+	}
+}
+
 func TestViewFitsTerminalAfterResize(t *testing.T) {
 	m, _ := loaded(t)
 	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 160, Height: 50}, {Width: 50, Height: 12}} {
@@ -259,7 +270,7 @@ func TestMouseCanResizePaneDividers(t *testing.T) {
 	}
 
 	commitHeight := m.commitsHeight()
-	dividerY := m.panesHeight() - commitHeight
+	dividerY := paneTop - 1 + m.panesHeight() - commitHeight
 	m = update(t, m, tea.MouseClickMsg{X: 5, Y: dividerY, Button: tea.MouseLeft})
 	if m.resizeAxis != resizeRows {
 		t.Fatal("clicking the file/commit divider should start a vertical resize")
@@ -274,7 +285,7 @@ func TestMouseCanResizePaneDividers(t *testing.T) {
 func TestMouseResizesCommitHistoryFromItsTopBorder(t *testing.T) {
 	m, _ := loaded(t)
 	height := m.commitsHeight()
-	y := m.panesHeight() - height + 1
+	y := paneTop + m.panesHeight() - height
 	m = update(t, m, tea.MouseClickMsg{X: 5, Y: y, Button: tea.MouseLeft})
 	if m.resizeAxis != resizeRows {
 		t.Fatal("the commit history top border should start resizing")
@@ -1543,7 +1554,7 @@ func TestViewEnablesMouse(t *testing.T) {
 
 func TestClickSelectsCommitsAndFiles(t *testing.T) {
 	m, _ := loaded(t)
-	m, cmd := click(t, m, 5, m.panesHeight()-m.commitsHeight()+3)
+	m, cmd := click(t, m, 5, m.panesHeight()-m.commitsHeight()+paneTop+2)
 	if m.focus != focusCommits || m.commit != 1 {
 		t.Fatalf("focus=%d commit=%d", m.focus, m.commit)
 	}
@@ -1551,20 +1562,20 @@ func TestClickSelectsCommitsAndFiles(t *testing.T) {
 	if len(m.files) != 1 || m.files[0].Path != "a/main.go" {
 		t.Fatalf("files not loaded for clicked commit: %+v", m.files)
 	}
-	if _, cmd := click(t, m, 5, m.panesHeight()-m.commitsHeight()+4); cmd == nil {
+	if _, cmd := click(t, m, 5, m.panesHeight()-m.commitsHeight()+paneTop+3); cmd == nil {
 		t.Fatal("clicking another commit should load it")
 	}
 
 	m, _ = loaded(t)
-	m, _ = click(t, m, 5, 4)
+	m, _ = click(t, m, 5, paneTop+3)
 	if m.focus != focusFiles || m.fileCursor != 1 || m.rows[m.cursor].kind != rowFile || m.rows[m.cursor].file != 1 {
 		t.Fatalf("focus=%d fileCursor=%d cursor=%d", m.focus, m.fileCursor, m.cursor)
 	}
-	m, _ = click(t, m, 5, 3)
+	m, _ = click(t, m, 5, paneTop+2)
 	if m.fileCursor != 1 {
 		t.Fatalf("clicking a directory should keep the file, got %d", m.fileCursor)
 	}
-	m, _ = click(t, m, 5, 5)
+	m, _ = click(t, m, 5, paneTop+4)
 	if m.fileCursor != 2 {
 		t.Fatalf("fileCursor=%d", m.fileCursor)
 	}
@@ -1573,7 +1584,7 @@ func TestClickSelectsCommitsAndFiles(t *testing.T) {
 func TestClickMovesDiffCursor(t *testing.T) {
 	m, _ := loaded(t)
 	target := rowOf(t, m, rowLine, 1, 2)
-	m, _ = click(t, m, 60, 2+target-m.offset)
+	m, _ = click(t, m, 60, paneTop+1+target-m.offset)
 	if m.focus != focusDiff || m.cursor != target || m.fileCursor != 1 {
 		t.Fatalf("focus=%d cursor=%d want %d", m.focus, m.cursor, target)
 	}
@@ -1589,7 +1600,7 @@ func TestClickMovesDiffCursor(t *testing.T) {
 	if text < 0 {
 		t.Fatal("expected comment rows")
 	}
-	if m, _ = click(t, m, 60, 2+text-m.offset); m.cursor != target {
+	if m, _ = click(t, m, 60, paneTop+1+text-m.offset); m.cursor != target {
 		t.Fatalf("clicking comment text should keep the cursor, got %d", m.cursor)
 	}
 }
@@ -1597,11 +1608,11 @@ func TestClickMovesDiffCursor(t *testing.T) {
 func TestClickOnBordersOnlyFocuses(t *testing.T) {
 	m, _ := loaded(t)
 	before := m.cursor
-	m, cmd := click(t, m, 60, 1)
+	m, cmd := click(t, m, 60, paneTop)
 	if m.focus != focusDiff || m.cursor != before || cmd != nil {
 		t.Fatalf("title click should only focus: focus=%d cursor=%d", m.focus, m.cursor)
 	}
-	m, _ = click(t, m, 5, m.panesHeight())
+	m, _ = click(t, m, 5, paneTop+m.panesHeight()-1)
 	if m.focus != focusCommits || m.commit != 0 {
 		t.Fatalf("bottom border click should only focus: focus=%d commit=%d", m.focus, m.commit)
 	}
@@ -1610,7 +1621,7 @@ func TestClickOnBordersOnlyFocuses(t *testing.T) {
 	if m.focus != focusCommits {
 		t.Fatalf("tab bar and footer clicks should do nothing, focus=%d", m.focus)
 	}
-	m, _ = click(t, m, 60, m.panesHeight())
+	m, _ = click(t, m, 60, paneTop+m.panesHeight()-1)
 	if m.focus != focusDiff || m.cursor != before {
 		t.Fatalf("diff bottom border click should only focus: cursor=%d", m.cursor)
 	}
@@ -1623,7 +1634,7 @@ func TestClickOnBordersOnlyFocuses(t *testing.T) {
 func TestClickCommentsPaneGoesToComment(t *testing.T) {
 	m, _ := listModel(t)
 	m, _ = press(t, m, "t")
-	top := 1 + m.panesHeight()
+	top := paneTop + m.panesHeight()
 	m, _ = click(t, m, 10, top)
 	if m.focus != focusComments {
 		t.Fatalf("pane title click should focus the pane, got %d", m.focus)
@@ -1708,11 +1719,11 @@ func TestWheelScrollsPaneUnderPointer(t *testing.T) {
 	if m.fileCursor != 1 {
 		t.Fatalf("wheel over files should select the next file, got %d", m.fileCursor)
 	}
-	m, cmd := wheel(t, m, 5, m.panesHeight()-m.commitsHeight()+3, tea.MouseWheelDown)
+	m, cmd := wheel(t, m, 5, m.panesHeight()-m.commitsHeight()+paneTop+2, tea.MouseWheelDown)
 	if m.commit != 1 || cmd == nil {
 		t.Fatalf("wheel over commits should select the next commit, got %d", m.commit)
 	}
-	if m, _ = wheel(t, m, 5, m.panesHeight()-m.commitsHeight()+3, tea.MouseWheelLeft); m.commit != 1 {
+	if m, _ = wheel(t, m, 5, m.panesHeight()-m.commitsHeight()+paneTop+2, tea.MouseWheelLeft); m.commit != 1 {
 		t.Fatal("horizontal wheel should be ignored")
 	}
 
@@ -1778,7 +1789,7 @@ func TestExplorerToggleHidesCommitsAndFiles(t *testing.T) {
 	}
 	m, _ = press(t, m, "t")
 	target := rowOf(t, m, rowLine, 0, 1)
-	if m, _ = click(t, m, 5, 2+target-m.offset); m.focus != focusDiff || m.cursor != target {
+	if m, _ = click(t, m, 5, paneTop+1+target-m.offset); m.focus != focusDiff || m.cursor != target {
 		t.Fatalf("left clicks should hit the diff, focus=%d cursor=%d", m.focus, m.cursor)
 	}
 
@@ -2139,15 +2150,15 @@ func TestReviewedFilesMoveToReviewSection(t *testing.T) {
 	if m.fileCursor != 1 {
 		t.Fatalf("wheel should follow the explorer order, got %d", m.fileCursor)
 	}
-	m, _ = click(t, m, 5, 2)
+	m, _ = click(t, m, 5, paneTop+1)
 	if m.fileCursor != 0 {
 		t.Fatalf("click on the first row = %d", m.fileCursor)
 	}
-	m, _ = click(t, m, 5, 5)
+	m, _ = click(t, m, 5, paneTop+4)
 	if m.fileCursor != 0 {
 		t.Fatal("clicking the review header should not select a file")
 	}
-	m, _ = click(t, m, 5, 6)
+	m, _ = click(t, m, 5, paneTop+5)
 	if m.fileCursor != 1 {
 		t.Fatalf("clicking a reviewed file should select it, got %d", m.fileCursor)
 	}
@@ -2204,7 +2215,7 @@ func TestScrollingTheDiffFocusesIt(t *testing.T) {
 	if m.focus != focusFiles {
 		t.Fatalf("wheel over the files should focus them, got %d", m.focus)
 	}
-	m, _ = wheel(t, m, 5, m.panesHeight()-m.commitsHeight()+3, tea.MouseWheelDown)
+	m, _ = wheel(t, m, 5, m.panesHeight()-m.commitsHeight()+paneTop+2, tea.MouseWheelDown)
 	if m.focus != focusCommits {
 		t.Fatalf("wheel over the commits should focus them, got %d", m.focus)
 	}
@@ -2878,26 +2889,26 @@ func motion(t *testing.T, m Model, y int) Model {
 func TestDraggingOverTheDiffSelectsLines(t *testing.T) {
 	m := longModel(t)
 	first, third := rowOf(t, m, rowLine, 0, 1), rowOf(t, m, rowLine, 0, 3)
-	m, _ = click(t, m, 60, first+2)
+	m, _ = click(t, m, 60, first+paneTop+1)
 	if m.cursor != first || m.anchor != -1 {
 		t.Fatalf("a click should only move the cursor, cursor=%d anchor=%d", m.cursor, m.anchor)
 	}
-	m = motion(t, m, third+2)
+	m = motion(t, m, third+paneTop+1)
 	if m.anchor != first || m.cursor != third || !strings.Contains(screen(m), "VISUAL") {
 		t.Fatalf("dragging should start visual mode from the clicked line, anchor=%d cursor=%d:\n%s", m.anchor, m.cursor, screen(m))
 	}
-	m = motion(t, m, rowOf(t, m, rowHunk, 0, 0)+2)
+	m = motion(t, m, rowOf(t, m, rowHunk, 0, 0)+paneTop+1)
 	if m.cursor != third {
 		t.Fatalf("dragging over a hunk header should keep the selection, cursor=%d", m.cursor)
 	}
 	m = update(t, m, tea.MouseReleaseMsg{X: 60, Y: third + 2, Button: tea.MouseLeft})
-	if m = motion(t, m, first+2); m.cursor != third || m.anchor != first {
+	if m = motion(t, m, first+paneTop+1); m.cursor != third || m.anchor != first {
 		t.Fatalf("moving after the release should not change the selection, anchor=%d cursor=%d", m.anchor, m.cursor)
 	}
 	if target, ok := m.lineTarget(); !ok || target.Start != 1 || target.End != 3 {
 		t.Fatalf("a comment should cover the dragged lines, got %+v %v", target, ok)
 	}
-	if m, _ = click(t, m, 60, first+2); m.anchor != -1 {
+	if m, _ = click(t, m, 60, first+paneTop+1); m.anchor != -1 {
 		t.Fatal("a new click should clear the selection")
 	}
 }
@@ -2905,7 +2916,7 @@ func TestDraggingOverTheDiffSelectsLines(t *testing.T) {
 func TestDraggingPastThePaneScrollsTheSelection(t *testing.T) {
 	m := longModel(t)
 	bottom := m.diffHeight() - 1
-	m, _ = click(t, m, 60, bottom+2)
+	m, _ = click(t, m, 60, bottom+paneTop+1)
 	start := m.cursor
 	m = motion(t, m, m.panesHeight()+5)
 	if m.cursor != start+1 || m.anchor != start || m.offset != 1 {
@@ -2920,8 +2931,8 @@ func TestDraggingPastThePaneScrollsTheSelection(t *testing.T) {
 func TestDraggingStaysInTheClickedFile(t *testing.T) {
 	m, _ := loaded(t)
 	readme := rowOf(t, m, rowLine, 0, 1)
-	m, _ = click(t, m, 60, readme+2)
-	if m = motion(t, m, rowOf(t, m, rowLine, 1, 2)+2); m.cursor != readme || m.anchor != -1 {
+	m, _ = click(t, m, 60, readme+paneTop+1)
+	if m = motion(t, m, rowOf(t, m, rowLine, 1, 2)+paneTop+1); m.cursor != readme || m.anchor != -1 {
 		t.Fatalf("dragging into another file should not select it, cursor=%d anchor=%d", m.cursor, m.anchor)
 	}
 }
