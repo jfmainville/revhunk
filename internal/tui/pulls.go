@@ -639,6 +639,9 @@ func newField(value string, width int) textinput.Model {
 	f := textinput.New()
 	f.Prompt = ""
 	f.SetVirtualCursor(false)
+	styles := f.Styles()
+	styles.Focused.Placeholder, styles.Blurred.Placeholder = dimStyle, dimStyle
+	f.SetStyles(styles)
 	f.SetValue(value)
 	f.SetWidth(width)
 	return f
@@ -711,16 +714,10 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 		d.fields[0].Placeholder = "type to filter"
 	}
 	if d.hasArea {
-		d.area = textarea.New()
-		d.area.ShowLineNumbers = false
-		d.area.Prompt = ""
+		d.area = newTextarea()
 		d.area.KeyMap.InsertNewline = m.keys.Newline
-		d.area.Placeholder = "markdown works"
-		switch kind {
-		case modalSubmit:
-			d.area.Placeholder = "optional message, markdown works"
-		case modalClose:
-			d.area.Placeholder = "optional comment, markdown works"
+		if kind == modalSubmit || kind == modalClose {
+			d.area.Placeholder = "start writing... (optional)"
 		}
 		d.area.SetWidth(w)
 		rows := 2 * len(d.drops)
@@ -730,9 +727,7 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 		}
 		if d.titled {
 			d.area.SetWidth(w - gutter)
-			d.area.Placeholder = "the description, markdown works"
-			d.headline = textarea.New()
-			d.headline.ShowLineNumbers, d.headline.Prompt, d.headline.Placeholder = false, "", "the title"
+			d.headline = newTextarea()
 			d.headline.KeyMap.InsertNewline = key.NewBinding(key.WithDisabled())
 			d.headline.SetWidth(w - gutter)
 			d.headline.SetHeight(1)
@@ -751,12 +746,8 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 		}
 	}
 	m.modal = d
-	m.modal.normal = kind == modalEdit || kind == modalCreate || kind == modalMerge
-	if d.titled {
-		m.modal.headlineVim.normal = true
-	}
 	focus := 0
-	if kind == modalEdit {
+	if d.titled {
 		focus = len(d.drops)
 	}
 	cmd := m.modal.setFocus(focus)
@@ -997,7 +988,7 @@ func (d *modalState) fillMerge() {
 	message := d.pr.MergeMessages[d.mergeMethod()]
 	d.headline.SetValue(message.Headline)
 	d.area.SetValue(message.Body)
-	d.headline.Placeholder, d.area.Placeholder = "the commit title", "the commit description"
+	d.headline.Placeholder, d.area.Placeholder = "start writing...", "start writing..."
 	if d.mergeMethod() == review.MergeRebase {
 		d.headline.SetValue("")
 		d.area.SetValue("")
@@ -1037,7 +1028,7 @@ func (m Model) dropdownLines() []string {
 	d := m.modal
 	var lines []string
 	for n, dr := range d.drops {
-		labelStyle, value := dimStyle, lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorRule)
+		labelStyle, value := dimStyle, lipgloss.NewStyle().Foreground(colorForeground).Background(colorRule)
 		if d.focus == n {
 			labelStyle, value = primaryStyle, lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorPrimary)
 		}
@@ -1063,7 +1054,7 @@ func (m Model) dropdownList() string {
 	var items []string
 	top := max(dr.choice-dropdownRows+1, 0)
 	for i, c := range dr.choices[top:min(top+dropdownRows, len(dr.choices))] {
-		style, mark := lipgloss.NewStyle().Foreground(colorDim).Background(colorPanel), "  "
+		style, mark := lipgloss.NewStyle().Foreground(colorForeground).Background(colorPanel), "  "
 		if i+top == dr.choice {
 			style, mark = lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorPrimary), iconCollapsed+" "
 		}
@@ -1967,6 +1958,9 @@ func (m Model) renderModal(background string) string {
 			lines = append(lines, label(name, i == 0 && d.onArea())+l)
 		}
 	} else if d.hasArea {
+		if len(lines) == 0 || lines[len(lines)-1] != "" {
+			lines = append(lines, "")
+		}
 		for l := range strings.SplitSeq(markdownText(d.area, d.mode() == "insert", d.vimState, d.onArea()), "\n") {
 			lines = append(lines, " "+l)
 		}

@@ -216,7 +216,7 @@ func TestPRDescriptionVisualLineYankAndPaste(t *testing.T) {
 	m, _ := pullsModel(t)
 	m = pressRun(t, m, "g", "e", "tab")
 	m.modal.area.SetValue("one\ntwo\nthree")
-	m = pressRun(t, m, "g", "g", "V", "j")
+	m = pressRun(t, m, "esc", "g", "g", "V", "j")
 	if m.modal.mode() != "visual" {
 		t.Fatal("V should start linewise visual mode in the PR description")
 	}

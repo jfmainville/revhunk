@@ -1660,14 +1660,8 @@ func (m *Model) openEditor(target review.Comment) tea.Cmd {
 	if target.Path == "" {
 		return nil
 	}
-	area := textarea.New()
-	area.ShowLineNumbers = false
-	area.Prompt = ""
+	area := newTextarea()
 	area.KeyMap.InsertNewline = m.keys.Newline
-	area.Placeholder = "start writing..."
-	styles := area.Styles()
-	styles.Focused.CursorLine = lipgloss.NewStyle()
-	area.SetStyles(styles)
 	area.SetWidth(m.editorWidth())
 	area.SetHeight(3)
 	cmd := area.Focus()
@@ -2466,9 +2460,9 @@ func (m Model) diffLines() []string {
 func (m Model) modeChip() string {
 	name, c := "NORMAL", colorPrimary
 	switch {
-	case m.editing && m.editor.visual, m.modal.open && m.modal.visual:
+	case m.editing && m.editor.visual, m.modal.open && m.modal.mode() == "visual":
 		name, c = "VISUAL", colorThread
-	case m.editing && !m.editor.normal, m.modal.open && !m.modal.normal:
+	case m.editing && !m.editor.normal, m.modal.open && (m.modal.mode() == "insert" || m.modal.mode() == "" && m.modal.field() >= 0 && !m.modal.normal):
 		name, c = "INSERT", colorAdd
 	case m.searching:
 		name, c = "SEARCH", colorNote

@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -606,7 +609,7 @@ func TestActionsListEveryPullRequestAction(t *testing.T) {
 func TestCloseActions(t *testing.T) {
 	m, host := pullsModel(t)
 	m = runAction(t, m, "close")
-	if out := screen(m); !m.modal.open || !strings.Contains(out, "close #7 without merging") || !strings.Contains(out, "optional comment") {
+	if out := screen(m); !m.modal.open || !strings.Contains(out, "close #7 without merging") || !strings.Contains(out, "start writing... (optional)") {
 		t.Fatalf("close should ask for confirmation with an optional comment:\n%s", out)
 	}
 	if m = pressRun(t, m, "esc", "esc"); m.modal.open || slices.ContainsFunc(host.calls, func(c string) bool { return strings.HasPrefix(c, "close") }) {
@@ -638,11 +641,11 @@ func TestMergeConfirmsThenMergesOnGitHub(t *testing.T) {
 		!strings.Contains(out, "title       Merge pull request #7 from o/login") || !strings.Contains(out, "description Add login") {
 		t.Fatalf("merge should open the confirmation with GitHub's commit message:\n%s", out)
 	}
-	if m = pressRun(t, m, "esc"); m.modal.open || !noMerge(host) {
+	if m = pressRun(t, m, "esc", "esc"); m.modal.open || !noMerge(host) {
 		t.Fatalf("esc should cancel without merging, calls=%q", host.calls)
 	}
 	m = runAction(t, m, "merge")
-	m = pressRun(t, m, "enter")
+	m = pressRun(t, m, "shift+tab", "enter")
 	if !m.modal.expanded || !noMerge(host) {
 		t.Fatal("enter should open the method dropdown, not merge")
 	}
@@ -668,7 +671,7 @@ func TestMergeConfirmsThenMergesOnGitHub(t *testing.T) {
 
 	host.err, m.pulls.err = nil, nil
 	m = runAction(t, m, "merge")
-	m = pressRun(t, m, "enter", "j", "enter", "tab")
+	m = pressRun(t, m, "shift+tab", "enter", "j", "enter", "tab")
 	m.modal.headline.SetValue("Add login everywhere (#7)")
 	m.modal.area.SetValue("Squashed")
 	m = pressRun(t, m, "ctrl+s")
@@ -805,19 +808,19 @@ func TestEditModalUpdatesTitleAndDescription(t *testing.T) {
 	if !m.modal.open || !strings.Contains(out, "edit #7") || !strings.Contains(out, "title       Add login") || !strings.Contains(out, "description Adds **login** support") {
 		t.Fatalf("ge should open the title and description boxes:\n%s", out)
 	}
-	if !m.modal.normal || !strings.Contains(out, "NORMAL") || !m.modal.onHeadline() {
-		t.Fatal("the edit modal should start on the title in normal mode")
+	if m.modal.mode() != "insert" || !strings.Contains(out, "INSERT") || !m.modal.onHeadline() || m.View().Cursor == nil || m.View().Cursor.Shape != tea.CursorBar {
+		t.Fatal("the edit modal should start on the title in insert mode with a bar cursor")
 	}
 	if m.modal.headline.Value() != "Add login" || m.modal.area.Value() != "Adds **login** support" {
 		t.Fatalf("the title and description should fill their own boxes, %q and %q", m.modal.headline.Value(), m.modal.area.Value())
 	}
-	m = pressRun(t, m, "A")
+	m = pressRun(t, m, "esc", "A")
 	m = typeText(t, m, " v2")
 	m = pressRun(t, m, "esc", "tab")
-	if !m.modal.onArea() || m.modal.mode() != "normal" {
-		t.Fatal("tab should move from the title to the description, keeping the vim mode")
+	if !m.modal.onArea() || m.modal.mode() != "insert" {
+		t.Fatal("tab should move to the description in insert mode")
 	}
-	m = pressRun(t, m, "I")
+	m = pressRun(t, m, "esc", "I")
 	m = typeText(t, m, "> ")
 	m = pressRun(t, m, "ctrl+s")
 	if !host.has("edit o/r#7 Add login v2|> Adds **login** support") || m.notice != "updated #7" {
@@ -947,7 +950,7 @@ func TestReviewDiffOpensAndSubmitsToGitHub(t *testing.T) {
 	}
 
 	m = runAction(t, m, "submit")
-	if out := screen(m); !m.diff.modal.open || !strings.Contains(out, "submit your review of #7") || !strings.Contains(out, "review      Comment") || strings.Contains(out, "Approve") || !strings.Contains(out, "optional message") {
+	if out := screen(m); !m.diff.modal.open || !strings.Contains(out, "submit your review of #7") || !strings.Contains(out, "review      Comment") || strings.Contains(out, "Approve") || !strings.Contains(out, "start writing... (optional)") {
 		t.Fatalf("the submit action should open the modal with a closed dropdown:\n%s", out)
 	}
 	if m = pressRun(t, m, "1"); m.tab != tabPulls {
@@ -1347,7 +1350,7 @@ func TestReviewDiffEditsTheReviewedPullRequest(t *testing.T) {
 	if !m.diff.modal.open || m.diff.modal.kind != modalEdit || m.diff.modal.headline.Value() != "Add login" || m.diff.modal.area.Value() != "Adds **login** support" {
 		t.Fatalf("ge should open the edit modal filled with the reviewed pull request:\n%s", screen(m))
 	}
-	m = pressRun(t, m, "A")
+	m = pressRun(t, m, "esc", "A")
 	m = typeText(t, m, " v2")
 	detail := host.details["o/r#7"]
 	detail.Title = "Add login v2"
@@ -1564,7 +1567,7 @@ func TestTitledModalsLabelTheTitleLine(t *testing.T) {
 	if title, description := row("title       long title"), row("description The description"); title < 0 || description != title+2 {
 		t.Fatalf("a long title should stay on its row above an empty line and the description:\n%s", strings.Join(lines, "\n"))
 	}
-	m = pressRun(t, m, "esc")
+	m = pressRun(t, m, "esc", "esc")
 	m = runAction(t, m, "comment")
 	if strings.Contains(ansi.Strip(m.renderModal("")), "title  ") {
 		t.Fatal("modals without a title should not label lines")
@@ -1738,13 +1741,47 @@ func TestCtrlWMovesBetweenTheListAndSidebar(t *testing.T) {
 	}
 }
 
+func TestModalPlaceholdersAndInsertCursors(t *testing.T) {
+	m, host := pullsModel(t)
+	host.branches = []string{"main", "feature"}
+	m = runAction(t, m, "create")
+	if !m.modal.onHeadline() || m.modal.mode() != "insert" || m.modal.headline.Placeholder != "start writing..." || m.modal.area.Placeholder != "start writing..." {
+		t.Fatalf("create should focus its title in insert mode with consistent placeholders: %+v", m.modal)
+	}
+	for _, area := range []textarea.Model{m.modal.headline, m.modal.area} {
+		if bg := area.Styles().Focused.CursorLine.GetBackground(); !reflect.DeepEqual(bg, lipgloss.NewStyle().GetBackground()) {
+			t.Fatalf("the placeholder should not have a contrasting background: %v", bg)
+		}
+	}
+	for _, keys := range [][]string{nil, {"tab"}} {
+		m = pressRun(t, m, keys...)
+		v := m.View()
+		if v.Cursor == nil || v.Cursor.Shape != tea.CursorBar {
+			t.Fatalf("the focused create field should have a bar cursor: %+v", v.Cursor)
+		}
+		row := ansi.Strip(strings.Split(v.Content, "\n")[v.Cursor.Y])
+		if !strings.HasPrefix(ansi.TruncateLeft(row, v.Cursor.X, ""), "start writing...") {
+			t.Fatalf("the bar should sit at the start of the placeholder: %q", row)
+		}
+	}
+	m = typeText(t, m, "description")
+	if m.modal.area.Value() != "description" {
+		t.Fatalf("typing should insert text immediately: %q", m.modal.area.Value())
+	}
+	m = pressRun(t, m, "esc", "esc")
+	m = runAction(t, m, "comment")
+	if m.modal.area.Placeholder != "start writing..." || m.modal.mode() != "insert" || m.View().Cursor == nil || m.View().Cursor.Shape != tea.CursorBar {
+		t.Fatal("the comment modal should have the same placeholder and insert cursor")
+	}
+}
+
 func TestCreatePullRequestFromTheActions(t *testing.T) {
 	m, host := pullsModel(t)
 	host.branches = []string{"main", "feature", "login", "release"}
 	m = runAction(t, m, "create")
 	out := screen(m)
-	if !host.has("branches ") || !m.modal.open || m.modal.kind != modalCreate || !m.modal.normal || m.modal.focus != 0 {
-		t.Fatalf("create should open in normal mode on the branch dropdown, calls=%q", host.calls)
+	if !host.has("branches ") || !m.modal.open || m.modal.kind != modalCreate || !m.modal.onHeadline() || m.modal.mode() != "insert" || m.View().Cursor == nil || m.View().Cursor.Shape != tea.CursorBar {
+		t.Fatalf("create should open the title in insert mode with a bar cursor, calls=%q", host.calls)
 	}
 	if !slices.Equal(m.modal.drops[0].choices, []string{"feature", "main", "login", "release"}) || !slices.Equal(m.modal.drops[1].choices, []string{"main", "feature", "login", "release"}) {
 		t.Fatalf("the current branch and the default branch should come first, drops=%+v", m.modal.drops)
@@ -1760,13 +1797,13 @@ func TestCreatePullRequestFromTheActions(t *testing.T) {
 	if m = pressRun(t, m, "ctrl+s"); !m.modal.open || m.warning != "the title can't be empty" {
 		t.Fatal("an empty title should not create anything")
 	}
-	m = pressRun(t, m, "enter", "j", "enter", "tab", "enter", "j", "j", "j", "enter")
+	m = pressRun(t, m, "shift+tab", "shift+tab", "enter", "j", "enter", "tab", "enter", "j", "j", "j", "enter")
 	if out := screen(m); !strings.Contains(out, "branch      main") || !strings.Contains(out, "into        release") {
 		t.Fatalf("each dropdown should keep its own pick:\n%s", out)
 	}
-	m = pressRun(t, m, "tab", "i")
+	m = pressRun(t, m, "tab")
 	m = typeText(t, m, "Add login")
-	m = pressRun(t, m, "esc", "tab", "i")
+	m = pressRun(t, m, "tab")
 	m = typeText(t, m, "Adds login")
 	m = pressRun(t, m, "ctrl+s")
 	if !host.has("create main release Add login|Adds login") || m.modal.open || m.notice != "created #12 from main into release" || m.pulls.details["o/r#12"].Head != "main" {
@@ -2040,7 +2077,7 @@ func TestVimTextBoxesScrollWithTheCursor(t *testing.T) {
 	m = pressRun(t, m, "tab")
 	m.modal.area.SetValue(strings.Join(body, "\n"))
 	m.modal.area.MoveToBegin()
-	m = pressRun(t, m, "G")
+	m = pressRun(t, m, "esc", "G")
 	if out := screen(m); !strings.Contains(out, "line 79") || strings.Contains(out, "line 00") {
 		t.Fatalf("G should scroll to the end:\n%s", out)
 	}
@@ -2088,10 +2125,63 @@ func TestPullRequestsLoadInTheBackgroundOnceTheBranchLoads(t *testing.T) {
 	}
 }
 
+func TestBranchDropdownColorsRemainReadableAcrossThemes(t *testing.T) {
+	defer applyTheme(themes["catppuccin"])
+	for _, name := range []string{"catppuccin", "tokyo-night", "catppuccin-latte"} {
+		t.Run(name, func(t *testing.T) {
+			applyTheme(themes[name])
+			m, host := pullsModel(t)
+			host.branches = []string{"main", "feature", "release"}
+			m = runAction(t, m, "create")
+			m = pressRun(t, m, "shift+tab", "shift+tab")
+			rows := m.dropdownLines()
+			first, second := m.modal.drops[0], m.modal.drops[1]
+			active := lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorPrimary).Render(fmt.Sprintf(" %-*s%s ", first.width()-2, first.value(), iconDropdown))
+			inactive := lipgloss.NewStyle().Foreground(colorForeground).Background(colorRule).Render(fmt.Sprintf(" %-*s%s ", second.width()-2, second.value(), iconDropdown))
+			if !strings.Contains(rows[0], active) || !strings.Contains(rows[2], inactive) {
+				t.Fatalf("branch selectors should have contrasting foregrounds: %q", rows)
+			}
+			m = pressRun(t, m, "enter")
+			list := m.dropdownList()
+			selected := lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorPrimary).Render(fmt.Sprintf("%-*s", first.width(), iconCollapsed+" "+first.choices[0]))
+			other := lipgloss.NewStyle().Foreground(colorForeground).Background(colorPanel).Render(fmt.Sprintf("%-*s", first.width(), "  "+first.choices[1]))
+			if !strings.Contains(list, selected) || !strings.Contains(list, other) {
+				t.Fatalf("selected and unselected branch names should be readable: %q", list)
+			}
+			m = pressRun(t, m, "j")
+			moved := m.dropdownList()
+			newSelected := lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorPrimary).Render(fmt.Sprintf("%-*s", first.width(), iconCollapsed+" "+first.choices[1]))
+			newOther := lipgloss.NewStyle().Foreground(colorForeground).Background(colorPanel).Render(fmt.Sprintf("%-*s", first.width(), "  "+first.choices[0]))
+			if !strings.Contains(moved, newSelected) || !strings.Contains(moved, newOther) {
+				t.Fatalf("branch colors should follow the selection: %q", moved)
+			}
+			for _, tc := range []struct {
+				name string
+				fg   color.Color
+				bg   color.Color
+			}{
+				{first.choices[1], colorOnPrimary, colorPrimary},
+				{first.choices[0], colorForeground, colorPanel},
+			} {
+				found := false
+				for _, row := range strings.Split(m.View().Content, "\n") {
+					if strings.Contains(ansi.Strip(row), tc.name) && strings.Contains(row, "38;2;"+rgbCode(tc.fg)) && strings.Contains(row, "48;2;"+rgbCode(tc.bg)) {
+						found = true
+					}
+				}
+				if !found {
+					t.Errorf("the rendered dropdown should preserve readable colors for %q", tc.name)
+				}
+			}
+		})
+	}
+}
+
 func TestOpenDropdownOverlaysTheModal(t *testing.T) {
 	m, host := pullsModel(t)
 	host.branches = []string{"main", "feature", "login", "release"}
 	m = runAction(t, m, "create")
+	m = pressRun(t, m, "shift+tab", "shift+tab")
 	closed := strings.Split(screen(m), "\n")
 	m = pressRun(t, m, "enter")
 	open := strings.Split(screen(m), "\n")
@@ -2139,17 +2229,16 @@ func TestGCOpensTheCreateModalAndShowsInTheFooter(t *testing.T) {
 	}
 }
 
-func TestMergeMessageOpensInNormalModeAtARegularSize(t *testing.T) {
+func TestMergeMessageOpensInInsertModeAtARegularSize(t *testing.T) {
 	m, host := pullsModel(t)
 	m = runAction(t, m, "merge")
 	if m.modalWidth(modalMerge) >= m.modalWidth(modalEdit) || m.modal.area.Height() > 12 {
 		t.Fatalf("the merge modal should be smaller than the edit modal, width=%d height=%d", m.modalWidth(modalMerge), m.modal.area.Height())
 	}
-	m = pressRun(t, m, "tab")
-	if !m.modal.onHeadline() || m.modal.mode() != "normal" {
-		t.Fatalf("the commit title should start in normal mode, mode=%q", m.modal.mode())
+	if !m.modal.onHeadline() || m.modal.mode() != "insert" || m.View().Cursor == nil || m.View().Cursor.Shape != tea.CursorBar {
+		t.Fatalf("the commit title should start in insert mode with a bar cursor, mode=%q", m.modal.mode())
 	}
-	m = pressRun(t, m, "tab", "A")
+	m = pressRun(t, m, "tab", "esc", "A")
 	m = typeText(t, m, " and logout")
 	m = pressRun(t, m, "ctrl+s")
 	if !host.has("merge o/r#7 MERGE Merge pull request #7 from o/login|Add login and logout") {
@@ -2160,7 +2249,7 @@ func TestMergeMessageOpensInNormalModeAtARegularSize(t *testing.T) {
 func TestTitleBoxIsOneVimLine(t *testing.T) {
 	m, _ := pullsModel(t)
 	m = runAction(t, m, "edit")
-	m = pressRun(t, m, "o")
+	m = pressRun(t, m, "esc", "o")
 	m = typeText(t, m, "more")
 	m = pressRun(t, m, "enter")
 	if v := m.modal.headline.Value(); strings.Contains(v, "\n") || !strings.Contains(v, "Add login") || !strings.Contains(v, "more") {
