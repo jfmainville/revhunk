@@ -611,6 +611,63 @@ func TestFileCommentFromFilesPaneAndHeader(t *testing.T) {
 	}
 }
 
+func TestCommentEditorSpacingAndPlaceholder(t *testing.T) {
+	m, _ := loaded(t)
+	m, _ = press(t, m, "C")
+	if m.editor.area.Placeholder != "start writing..." {
+		t.Fatalf("placeholder = %q", m.editor.area.Placeholder)
+	}
+	placeholderStyle := m.editor.area.Styles().Focused.Placeholder
+	if view := markdownView(m.editor.area, true); !strings.Contains(view, placeholderStyle.Render(mark("s"))) {
+		t.Fatalf("the first placeholder character should use the placeholder style: %q", view)
+	}
+	if bg := m.editor.area.Styles().Focused.CursorLine.GetBackground(); !reflect.DeepEqual(bg, lipgloss.NewStyle().GetBackground()) {
+		t.Fatalf("placeholder cursor line should not have a different background: %v", bg)
+	}
+	lines := m.editorLines()
+	kind, placeholder, controls := -1, -1, -1
+	for i, line := range lines {
+		line, _ = barCursor(line)
+		text := ansi.Strip(line)
+		switch {
+		case strings.Contains(text, "comment") && strings.Contains(text, "suggestion"):
+			kind = i
+		case strings.Contains(text, "start writing..."):
+			placeholder = i
+		case strings.Contains(text, "save") && strings.Contains(text, "newline"):
+			controls = i
+		}
+	}
+	if kind < 0 || placeholder != kind+2 || controls <= placeholder+1 || strings.TrimSpace(strings.Trim(ansi.Strip(lines[controls-1]), " │")) != "" {
+		t.Fatalf("editor sections should be separated by blank rows: %q", lines)
+	}
+}
+
+func TestCommentInsertModeUsesBarCursorBeforeAndAfterTyping(t *testing.T) {
+	m, _ := loaded(t)
+	m, _ = press(t, m, "C")
+	for _, text := range []string{"", "hello", ""} {
+		m.editor.area.SetValue(text)
+		m.editor.area.CursorEnd()
+		v := m.View()
+		if v.Cursor == nil || v.Cursor.Shape != tea.CursorBar {
+			t.Fatalf("insert mode should show a bar cursor for %q, got %+v", text, v.Cursor)
+		}
+		row := ansi.Strip(strings.Split(v.Content, "\n")[v.Cursor.Y])
+		if text == "" {
+			if !strings.HasPrefix(ansi.TruncateLeft(row, v.Cursor.X, ""), "start writing...") {
+				t.Fatalf("the bar should be at the start of the placeholder: %q", row)
+			}
+		} else if !strings.HasSuffix(ansi.Truncate(row, v.Cursor.X, ""), text) {
+			t.Fatalf("the bar should follow typed text: %q", row)
+		}
+	}
+	m, _ = press(t, m, "esc")
+	if m.View().Cursor != nil {
+		t.Fatal("normal mode should not use the insert-mode bar cursor")
+	}
+}
+
 func TestEditorNewlineSuggestionAndValidation(t *testing.T) {
 	m, st := loaded(t)
 	m, _ = press(t, m, "l")
@@ -2002,6 +2059,52 @@ func TestExplorerShowsLineCounts(t *testing.T) {
 	row = row[:strings.Index(row, "\n")]
 	if !strings.Contains(row, "n +12 -3") || !strings.Contains(out, "+12 -3 · 1/1") {
 		t.Fatalf("long names should be cut before the counts:\n%s", out)
+	}
+}
+
+func TestExplorerTotalsStayVisibleAcrossContextsAndWidths(t *testing.T) {
+	source := fakeSource{
+		commits: []review.Commit{{SHA: "abc1234", Subject: "change"}},
+		files: map[string][]review.File{
+			"":            {{Path: "all.go", Additions: 12345, Deletions: 6789}},
+			"uncommitted": {{Path: "work.go", Additions: 20, Deletions: 3}},
+			"abc1234":     {{Path: "commit.go", Additions: 7, Deletions: 12}},
+		},
+	}
+	m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+	for _, size := range []tea.WindowSizeMsg{{Width: 120, Height: 40}, {Width: 50, Height: 24}} {
+		m = update(t, m, size)
+		m.focus = focusCommits
+		for _, tc := range []struct {
+			key, totals string
+		}{
+			{"", "+12345 -6789"},
+			{"j", "+20 -3"},
+			{"j", "+7 -12"},
+			{"k", "+20 -3"},
+			{"k", "+12345 -6789"},
+		} {
+			if tc.key != "" {
+				var cmd tea.Cmd
+				m, cmd = press(t, m, tc.key)
+				m = run(t, m, cmd)
+			}
+			line := strings.Split(screen(m), "\n")[paneTop]
+			header := ansi.Truncate(line, m.leftWidth(), "")
+			if !strings.Contains(header, tc.totals) {
+				t.Fatalf("width %d, commit %d: missing %q in explorer header %q", size.Width, m.commit, tc.totals, header)
+			}
+		}
+	}
+	m = newModel(t, fakeSource{}, &fakeStore{viewed: map[string]string{}})
+	if !strings.Contains(screen(m), "+0 -0") {
+		t.Fatal("an empty diff should show zero totals")
+	}
+	large := fakeSource{files: map[string][]review.File{"": {{Path: "large.go", Additions: 1234567, Deletions: 7654321}}}}
+	m = update(t, newModel(t, large, &fakeStore{viewed: map[string]string{}}), tea.WindowSizeMsg{Width: 50, Height: 24})
+	header := ansi.Truncate(strings.Split(screen(m), "\n")[paneTop], m.leftWidth(), "")
+	if !strings.Contains(header, "+1234567 -7654321") {
+		t.Fatalf("large totals should not be truncated: %q", header)
 	}
 }
 

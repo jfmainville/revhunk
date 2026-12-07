@@ -947,7 +947,22 @@ func renderTokenLines(tokens [][]token) []string {
 
 func markdownView(a textarea.Model, insert bool, selections ...vimSelection) string {
 	if a.Value() == "" {
-		return a.View()
+		if !insert {
+			return a.View()
+		}
+		a.SetVirtualCursor(false)
+		view, cursor := a.View(), a.Cursor()
+		if cursor == nil {
+			return view
+		}
+		lines := strings.Split(view, "\n")
+		if cursor.Y < 0 || cursor.Y >= len(lines) {
+			return view
+		}
+		line := lines[cursor.Y]
+		cell := ansi.Truncate(ansi.Strip(ansi.TruncateLeft(line, cursor.X, "")), 1, "")
+		lines[cursor.Y] = ansi.Truncate(line, cursor.X, "") + a.Styles().Focused.Placeholder.Render(mark(cell)) + ansi.TruncateLeft(line, cursor.X+1, "")
+		return strings.Join(lines, "\n")
 	}
 	a.SetVirtualCursor(false)
 	cursor := a.Cursor()

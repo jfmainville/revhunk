@@ -253,6 +253,20 @@ func pullsModel(t *testing.T) (Model, *fakeHost) {
 	return pressRun(t, m, "2"), host
 }
 
+func TestReviewDiffExplorerTotalsStayVisibleWhenNarrow(t *testing.T) {
+	m, _ := pullsModel(t)
+	m = update(t, m, tea.WindowSizeMsg{Width: 50, Height: 24})
+	m = pressRun(t, m, "g", "d")
+	if m.diff == nil {
+		t.Fatal("expected the pull request diff")
+	}
+	line := strings.Split(screen(m), "\n")[paneTop]
+	header := ansi.Truncate(line, m.diff.leftWidth(), "")
+	if !strings.Contains(header, "+4 -1") {
+		t.Fatalf("pull request diff totals should remain visible in the explorer: %q", header)
+	}
+}
+
 func TestAgentCommentsDoNotShrinkPullRequestView(t *testing.T) {
 	m, _ := pullsModel(t)
 	m = pressRun(t, m, "1", "t")

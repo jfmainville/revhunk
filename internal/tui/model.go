@@ -1664,7 +1664,10 @@ func (m *Model) openEditor(target review.Comment) tea.Cmd {
 	area.ShowLineNumbers = false
 	area.Prompt = ""
 	area.KeyMap.InsertNewline = m.keys.Newline
-	area.Placeholder = "write it like you'd say it… markdown works"
+	area.Placeholder = "start writing..."
+	styles := area.Styles()
+	styles.Focused.CursorLine = lipgloss.NewStyle()
+	area.SetStyles(styles)
 	area.SetWidth(m.editorWidth())
 	area.SetHeight(3)
 	cmd := area.Focus()
@@ -2038,8 +2041,8 @@ func (m Model) editorLines() []string {
 	case m.editor.edit:
 		right += " · edit"
 	}
-	lines := append([]string{top}, strings.Split(markdownText(m.editor.area, m.editor.mode() == "insert", m.editor.vimState, true), "\n")...)
-	lines = append(lines, hints(list))
+	lines := append([]string{top, ""}, strings.Split(markdownText(m.editor.area, m.editor.mode() == "insert", m.editor.vimState, true), "\n")...)
+	lines = append(lines, "", hints(list))
 	return commentBox(commentKinds[m.editor.kind], right, lines, m.diffWidth())
 }
 
@@ -2058,10 +2061,13 @@ func (m Model) leftWidth() int {
 		return 0
 	}
 	limit := max(m.width-20, 1)
+	width := min(36, m.width/3)
 	if m.leftPaneWidth > 0 {
-		return min(max(m.leftPaneWidth, min(18, limit)), limit)
+		width = min(max(m.leftPaneWidth, min(18, limit)), limit)
 	}
-	return min(36, m.width/3)
+	additions, deletions := m.fileTotals()
+	needed := lipgloss.Width(fmt.Sprintf("+%d -%d", additions, deletions)) + 2
+	return min(max(width, needed), max(m.width-4, 1))
 }
 
 func (m Model) diffWidth() int {
@@ -2151,8 +2157,9 @@ func (m Model) render() string {
 		panes = box("diff", m.rangeLabel(), m.diffLines(), m.width-m.leftWidth(), m.panesHeight(), focusColor(m.focus == focusDiff))
 		if !m.hideTree {
 			files, _ := m.fileLines()
+			title, totals := m.explorerHeader()
 			left := lipgloss.JoinVertical(lipgloss.Left,
-				box("file explorer", m.filesCounter(), files, m.leftWidth(), m.panesHeight()-m.commitsHeight(), focusColor(m.focus == focusFiles)),
+				box(title, totals, files, m.leftWidth(), m.panesHeight()-m.commitsHeight(), focusColor(m.focus == focusFiles)),
 				box("commit history", fmt.Sprint(len(m.commitChoices())), m.commitLines(), m.leftWidth(), m.commitsHeight(), focusColor(m.focus == focusCommits)),
 			)
 			panes = lipgloss.JoinHorizontal(lipgloss.Top, left, panes)
@@ -2197,10 +2204,16 @@ func box(title, right string, lines []string, width, height int, accent color.Co
 		tail = " " + dimStyle.Render(right) + " "
 	}
 	fill := width - lipgloss.Width(head) - lipgloss.Width(tail) - 2
-	if fill < 0 {
-		tail, fill = "", max(width-lipgloss.Width(head)-2, 0)
+	var heading string
+	if fill < 0 && title == "" && right != "" {
+		heading = border.Render("╭") + ansiFit(right, width-2) + border.Render("╮")
+	} else {
+		if fill < 0 {
+			tail, fill = "", max(width-lipgloss.Width(head)-2, 0)
+		}
+		heading = ansiFit(head+border.Render(strings.Repeat("─", fill))+tail+border.Render("─╮"), width)
 	}
-	out := []string{ansiFit(head+border.Render(strings.Repeat("─", fill))+tail+border.Render("─╮"), width)}
+	out := []string{heading}
 	for i := range height - 2 {
 		line := ""
 		if i < len(lines) {
@@ -2253,14 +2266,25 @@ func (m Model) rangeLabel() string {
 	}
 }
 
-func (m Model) filesCounter() string {
+func (m Model) fileTotals() (int, int) {
 	additions, deletions := 0, 0
 	for _, f := range m.files {
 		additions += f.Additions
 		deletions += f.Deletions
 	}
-	selection := fmt.Sprintf(" · %d/%d", min(m.fileCursor+1, len(m.files)), len(m.files))
-	return counts(additions, deletions, lipgloss.NewStyle()) + dimStyle.Render(selection)
+	return additions, deletions
+}
+
+func (m Model) explorerHeader() (string, string) {
+	additions, deletions := m.fileTotals()
+	title := "file explorer"
+	totals := counts(additions, deletions, lipgloss.NewStyle())
+	selection := dimStyle.Render(fmt.Sprintf(" · %d/%d", min(m.fileCursor+1, len(m.files)), len(m.files)))
+	if lipgloss.Width(title)+lipgloss.Width(totals+selection)+8 <= m.leftWidth() {
+		return title, totals + selection
+	}
+	room := max(m.leftWidth()-lipgloss.Width(totals)-8, 0)
+	return ansi.Truncate(title, room, "…"), totals
 }
 
 func (m Model) commitLines() []string {
