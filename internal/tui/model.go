@@ -198,6 +198,7 @@ type Model struct {
 	leftPaneWidth    int
 	commitPaneHeight int
 	resizeAxis       resizeAxis
+	resizeOffset     int
 	tab              int
 	host             review.Host
 	openReview       func(review.PullRequest) *review.Service
@@ -1314,12 +1315,12 @@ func (m *Model) startResize(x, y int) bool {
 		return false
 	}
 	if x >= left-1 && x <= left {
-		m.resizeAxis = resizeColumns
+		m.resizeAxis, m.resizeOffset = resizeColumns, x-left+1
 		return true
 	}
 	fileHeight := m.panesHeight() - m.commitsHeight()
-	if x >= 0 && x < left && y == fileHeight {
-		m.resizeAxis = resizeRows
+	if x >= 0 && x < left && (y == fileHeight || y == fileHeight+1) {
+		m.resizeAxis, m.resizeOffset = resizeRows, y-fileHeight
 		return true
 	}
 	return false
@@ -1329,10 +1330,10 @@ func (m *Model) resizeAt(x, y int) {
 	switch m.resizeAxis {
 	case resizeColumns:
 		limit := max(m.width-20, 1)
-		m.leftPaneWidth = min(max(x+1, min(18, limit)), limit)
+		m.leftPaneWidth = min(max(x+1-m.resizeOffset, min(18, limit)), limit)
 	case resizeRows:
 		limit := max(m.panesHeight()-3, 1)
-		m.commitPaneHeight = min(max(m.panesHeight()-y, min(3, limit)), limit)
+		m.commitPaneHeight = min(max(m.panesHeight()-y+m.resizeOffset, min(3, limit)), limit)
 	}
 	m.relayout()
 }
@@ -2256,7 +2257,7 @@ func (m Model) filesCounter() string {
 		deletions += f.Deletions
 	}
 	selection := fmt.Sprintf(" · %d/%d", min(m.fileCursor+1, len(m.files)), len(m.files))
-	return "Σ " + counts(additions, deletions, lipgloss.NewStyle()) + dimStyle.Render(selection)
+	return counts(additions, deletions, lipgloss.NewStyle()) + dimStyle.Render(selection)
 }
 
 func (m Model) commitLines() []string {

@@ -285,7 +285,7 @@ func renderLine(l review.Line, tokens []token, width, part int, cursor, selected
 }
 
 func renderFileHeader(f review.File, viewed, collapsed, cursor bool, width int) string {
-	base := lipgloss.NewStyle().Background(colorPanel)
+	base := lipgloss.NewStyle().Background(colorPrimary).Foreground(colorOnPrimary)
 	arrow := iconExpanded
 	state := "unseen"
 	if collapsed {
@@ -296,10 +296,10 @@ func renderFileHeader(f review.File, viewed, collapsed, cursor bool, width int) 
 	}
 	bar := base.Render(" ")
 	if cursor {
-		bar = base.Foreground(colorPrimary).Render("▌")
+		bar = base.Render("▌")
 	}
-	left := bar + base.Foreground(colorDim).Render(arrow+" ") + statusStyle(f.Status).Inherit(base).Render(statusLetter(f.Status)) + base.Foreground(colorPrimary).Bold(true).Render("  "+f.Path)
-	right := counts(f.Additions, f.Deletions, base) + base.Foreground(colorDim).Render("   "+state+" ")
+	left := bar + base.Render(arrow+" "+statusLetter(f.Status)) + base.Bold(true).Render("  "+f.Path)
+	right := base.Render(fmt.Sprintf("+%d -%d   %s ", f.Additions, f.Deletions, state))
 	gap := width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
 		return fit(left, width, base)

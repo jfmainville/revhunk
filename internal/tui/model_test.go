@@ -232,6 +232,10 @@ func TestPanesCanBeResizedWithoutOverflow(t *testing.T) {
 	if m.commitsHeight() != initialHeight+2 {
 		t.Fatalf("taller should grow commit history, got %d from %d", m.commitsHeight(), initialHeight)
 	}
+	m, _ = press(t, m, "ctrl+w", "-")
+	if m.commitsHeight() != initialHeight {
+		t.Fatalf("shorter should shrink commit history back to %d, got %d", initialHeight, m.commitsHeight())
+	}
 	for _, size := range []tea.WindowSizeMsg{{Width: 120, Height: 40}, {Width: 50, Height: 12}} {
 		m = update(t, m, size)
 		out := m.render()
@@ -264,6 +268,32 @@ func TestMouseCanResizePaneDividers(t *testing.T) {
 	m = update(t, m, tea.MouseReleaseMsg{X: 5, Y: dividerY - 4, Button: tea.MouseLeft})
 	if m.commitsHeight() != commitHeight+4 || m.resizeAxis != resizeNone {
 		t.Fatalf("vertical drag set commit height to %d, want %d", m.commitsHeight(), commitHeight+4)
+	}
+}
+
+func TestMouseResizesCommitHistoryFromItsTopBorder(t *testing.T) {
+	m, _ := loaded(t)
+	height := m.commitsHeight()
+	y := m.panesHeight() - height + 1
+	m = update(t, m, tea.MouseClickMsg{X: 5, Y: y, Button: tea.MouseLeft})
+	if m.resizeAxis != resizeRows {
+		t.Fatal("the commit history top border should start resizing")
+	}
+	m = update(t, m, tea.MouseMotionMsg{X: 5, Y: y, Button: tea.MouseLeft})
+	if m.commitsHeight() != height {
+		t.Fatal("the pane should not jump when dragging starts")
+	}
+	m = update(t, m, tea.MouseMotionMsg{X: 5, Y: y - 4, Button: tea.MouseLeft})
+	if m.commitsHeight() != height+4 {
+		t.Fatalf("dragging up should grow the pane, got %d", m.commitsHeight())
+	}
+	m = update(t, m, tea.MouseMotionMsg{X: 5, Y: y + 3, Button: tea.MouseLeft})
+	if m.commitsHeight() != height-3 {
+		t.Fatalf("dragging down should shrink the pane, got %d", m.commitsHeight())
+	}
+	m = update(t, m, tea.MouseReleaseMsg{X: 5, Y: y + 3, Button: tea.MouseLeft})
+	if m.resizeAxis != resizeNone {
+		t.Fatal("releasing the mouse should stop resizing")
 	}
 }
 
@@ -1891,17 +1921,25 @@ func TestTallWrappedLineKeepsCursorVisible(t *testing.T) {
 	}
 }
 
-func TestDiffFileNamesUseTheAccentColor(t *testing.T) {
-	header := renderFileHeader(review.File{Path: "internal/example.go", Status: review.StatusModified}, false, false, false, 80)
-	if !strings.Contains(header, rgbCode(colorPrimary)) {
-		t.Fatalf("file path is not rendered with the accent color: %q", header)
+func TestDiffFileHeaderUsesAccentBackground(t *testing.T) {
+	for _, cursor := range []bool{false, true} {
+		header := renderFileHeader(review.File{Path: "internal/example.go", Status: review.StatusModified, Additions: 2, Deletions: 1}, false, false, cursor, 80)
+		if !strings.Contains(header, "48;2;"+rgbCode(colorPrimary)) || !strings.Contains(header, "38;2;"+rgbCode(colorOnPrimary)) {
+			t.Fatalf("file header should use the accent background and contrasting text: %q", header)
+		}
+		if text := ansi.Strip(header); !strings.Contains(text, "internal/example.go") || !strings.Contains(text, "+2 -1") || lipgloss.Width(text) != 80 {
+			t.Fatalf("file header should fit and retain its contents: %q", text)
+		}
 	}
 }
 
 func TestExplorerShowsLineCounts(t *testing.T) {
 	m, _ := loaded(t)
 	out := screen(m)
-	for _, want := range []string{"file explorer ──", "Σ +4 -1 · 1/3", "A README.md              +2 -0", "M main.go              +2 -1", "M img.png                +0 -0"} {
+	if strings.Contains(out, "Σ") {
+		t.Fatalf("explorer totals should not have a sigma prefix:\n%s", out)
+	}
+	for _, want := range []string{"file explorer ──", "+4 -1 · 1/3", "A README.md              +2 -0", "M main.go              +2 -1", "M img.png                +0 -0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("explorer missing %q:\n%s", want, out)
 		}

@@ -357,7 +357,7 @@ func (k keyMap) helpSections() []helpSection {
 		{"move", []hint{
 			{desc: "pane to the left / below / above / right", keys: []key.Binding{k.WindowLeft, k.WindowDown, k.WindowUp, k.WindowRight}},
 			{desc: "resize the pane left / right / taller / shorter", keys: []key.Binding{k.ResizeNarrow, k.ResizeWide, k.ResizeTaller, k.ResizeShorter}},
-			{desc: "drag a pane border to resize", label: "mouse"},
+			{desc: "drag the commit history top border to resize", label: "mouse"},
 			{desc: "down / up", keys: []key.Binding{k.Down, k.Up}},
 			{desc: "top / bottom", keys: []key.Binding{k.Top, k.Bottom}},
 			{desc: "half page", keys: []key.Binding{k.HalfDown, k.HalfUp}},
