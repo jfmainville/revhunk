@@ -1363,6 +1363,8 @@ func (m Model) selectedComment() (review.Comment, bool) {
 	return m.comments[min(m.listCursor, len(m.comments)-1)], true
 }
 
+const workingTreeCommit = "--working-tree--"
+
 func (m *Model) goToComment(c review.Comment) tea.Cmd {
 	if c.Commit == m.commitSHA() {
 		m.jumpTo(c)
@@ -1405,10 +1407,14 @@ func (m *Model) jumpTo(c review.Comment) {
 }
 
 func (m Model) commitSHA() string {
-	if m.commit <= 0 {
+	switch m.commit {
+	case -1:
+		return workingTreeCommit
+	case 0:
 		return ""
+	default:
+		return m.commits[m.commit-1].SHA
 	}
-	return m.commits[m.commit-1].SHA
 }
 
 func (m Model) currentFile() int {
@@ -1505,8 +1511,10 @@ func (m *Model) selectCommitAt(selection int) tea.Cmd {
 	}
 	m.commit = selection
 	if selection == -1 {
-		diff := m.uncommitted
-		return func() tea.Msg { return filesMsg{commit: selection, diff: diff} }
+		prev := m.parsed()
+		return func() tea.Msg {
+			return filesMsg{commit: selection, diff: prev.parse(m.uncommitted.files)}
+		}
 	}
 	svc, sha, prev := m.svc, m.commitSHA(), m.parsed()
 	return func() tea.Msg {

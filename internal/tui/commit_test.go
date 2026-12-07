@@ -44,6 +44,51 @@ func TestCommitInfoShowsMetadataMessageAndFiles(t *testing.T) {
 	}
 }
 
+func TestWorkingTreeAndAllChangesHaveDistinctCommentIdentities(t *testing.T) {
+	source := fakeSource{
+		commits: []review.Commit{{SHA: "1111111aaaa", Subject: "change"}},
+		files: map[string][]review.File{
+			"":            {{Path: "all.go", Patch: "@@ -1 +1 @@\n-a\n+b"}},
+			"uncommitted": {{Path: "work.go", Patch: "@@ -1 +1 @@\n-c\n+d"}},
+		},
+	}
+	m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+	if got := m.commitSHA(); got != "" {
+		t.Fatalf("all changes identity = %q, want empty", got)
+	}
+	m, _ = press(t, m, "tab", "tab")
+	m, cmd := press(t, m, "j")
+	m = run(t, m, cmd)
+	if got := m.commitSHA(); got != workingTreeCommit {
+		t.Fatalf("working tree identity = %q, want %q", got, workingTreeCommit)
+	}
+	comment := review.Comment{Commit: workingTreeCommit, Path: "work.go", Body: "working tree note"}
+	if !m.visible(comment, "work.go") {
+		t.Fatal("a working-tree comment should be visible in the working-tree view")
+	}
+	comment.Commit = ""
+	if m.visible(comment, "work.go") {
+		t.Fatal("an all-changes comment should not appear in the working-tree view")
+	}
+}
+
+func TestWorkingTreeSelectionHighlightsSyntax(t *testing.T) {
+	source := fakeSource{
+		commits: []review.Commit{{SHA: "1111111aaaa", Subject: "change"}},
+		files: map[string][]review.File{
+			"":            {{Path: "all.go", Patch: "@@ -1 +1 @@\n-a\n+b"}},
+			"uncommitted": {{Path: "work.go", Patch: "@@ -1 +1,2 @@\n package main\n+func work() {}"}},
+		},
+	}
+	m := newModel(t, source, &fakeStore{viewed: map[string]string{}})
+	m, _ = press(t, m, "tab", "tab")
+	m, cmd := press(t, m, "j")
+	m = run(t, m, cmd)
+	if len(m.tokens) == 0 || len(m.tokens[0]) == 0 {
+		t.Fatalf("working-tree syntax highlighting was not parsed: %+v", m.tokens)
+	}
+}
+
 func TestCommitInfoNavigationChangesTheSelectedCommit(t *testing.T) {
 	source := fakeSource{
 		commits: []review.Commit{{SHA: "2222222bbbb", Subject: "newest"}, {SHA: "1111111aaaa", Subject: "older"}},
