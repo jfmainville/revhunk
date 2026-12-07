@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 type fakeGH struct {

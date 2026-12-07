@@ -20,7 +20,7 @@ func writeConfig(t *testing.T, content string) string {
 func TestPathUsesXDGConfigHome(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "/xdg")
 	got, err := Path()
-	if err != nil || got != filepath.Join("/xdg", "revunk", "config.toml") {
+	if err != nil || got != filepath.Join("/xdg", "revhunk", "config.toml") {
 		t.Fatalf("Path() = %q, %v", got, err)
 	}
 }
@@ -31,7 +31,7 @@ func TestPathFallsBackToHomeConfig(t *testing.T) {
 	for _, xdg := range []string{"", "relative/path"} {
 		t.Setenv("XDG_CONFIG_HOME", xdg)
 		got, err := Path()
-		if want := filepath.Join(home, ".config", "revunk", "config.toml"); err != nil || got != want {
+		if want := filepath.Join(home, ".config", "revhunk", "config.toml"); err != nil || got != want {
 			t.Errorf("XDG_CONFIG_HOME=%q: Path() = %q, %v, want %q", xdg, got, err, want)
 		}
 	}
@@ -107,7 +107,7 @@ func TestLoadRejectsInvalidFile(t *testing.T) {
 }
 
 func TestSetAgentCreatesTheFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "revunk", "config.toml")
+	path := filepath.Join(t.TempDir(), "revhunk", "config.toml")
 	if err := SetAgent(path, "Claude Code"); err != nil {
 		t.Fatalf("SetAgent() error = %v", err)
 	}

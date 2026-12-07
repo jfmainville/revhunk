@@ -13,9 +13,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/jfmainville/revunk/internal/provider/github"
-	"github.com/jfmainville/revunk/internal/review"
-	"github.com/jfmainville/revunk/internal/store"
+	"github.com/jfmainville/revhunk/internal/provider/github"
+	"github.com/jfmainville/revhunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/store"
 )
 
 func TestUsageHidesAgentCommands(t *testing.T) {
@@ -57,10 +57,10 @@ func TestRunReportsInvalidConfig(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			xdg := t.TempDir()
 			t.Setenv("XDG_CONFIG_HOME", xdg)
-			if err := os.Mkdir(filepath.Join(xdg, "revunk"), 0o755); err != nil {
+			if err := os.Mkdir(filepath.Join(xdg, "revhunk"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			path := filepath.Join(xdg, "revunk", "config.toml")
+			path := filepath.Join(xdg, "revhunk", "config.toml")
 			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -183,7 +183,7 @@ func TestPullRequestReviewReadsThePullRequestFromGitHub(t *testing.T) {
 func TestServiceDropsStateOfDeletedBranches(t *testing.T) {
 	ctx := context.Background()
 	dir := gitRepo(t)
-	st, err := store.Open(filepath.Join(dir, ".git", "revunk.json"))
+	st, err := store.Open(filepath.Join(dir, ".git", "revhunk.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestServiceDropsStateOfDeletedBranches(t *testing.T) {
 func TestRunCleanupRemovesTheStateFile(t *testing.T) {
 	dir := gitRepo(t)
 	t.Chdir(dir)
-	path := filepath.Join(dir, ".git", "revunk.json")
+	path := filepath.Join(dir, ".git", "revhunk.json")
 	if err := os.WriteFile(path, []byte(`{"Comments":{"feature":[{"Body":"x"}]}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestRunVersionPrintsTheStampedVersion(t *testing.T) {
 	orig := version
 	t.Cleanup(func() { version = orig })
 	t.Chdir(t.TempDir())
-	for stamped, want := range map[string]string{"dev": "revunk dev\n", "1.4.0": "revunk 1.4.0\n"} {
+	for stamped, want := range map[string]string{"dev": "revhunk dev\n", "1.4.0": "revhunk 1.4.0\n"} {
 		version = stamped
 		for _, arg := range []string{"-version", "--version"} {
 			out := stdout(t, func() error { return run([]string{arg}) })

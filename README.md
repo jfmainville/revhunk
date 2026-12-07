@@ -1,6 +1,6 @@
-# Revunk
+# Revhunk
 
-Revunk is a pull request review tool with a Bubble Tea terminal interface. It reviews the commits on the current git branch, such as changes made by a coding agent, as one continuous diff with inline comments, and manages your GitHub pull requests, from their details and conversation to a full code review. The review logic lives apart from the terminal UI so a future web or mobile client can reuse the same review service.
+Revhunk is a pull request review tool with a Bubble Tea terminal interface. It reviews the commits on the current git branch, such as changes made by a coding agent, as one continuous diff with inline comments, and manages your GitHub pull requests, from their details and conversation to a full code review. The review logic lives apart from the terminal UI so a future web or mobile client can reuse the same review service.
 
 ## Requirements
 
@@ -12,19 +12,19 @@ Revunk is a pull request review tool with a Bubble Tea terminal interface. It re
 
 ## Install
 
-Each [GitHub release](https://github.com/jfmainville/revunk/releases) has `revunk` for Linux and macOS on `amd64` and `arm64`, as `.tar.gz` archives and `.deb` packages for Linux. Install a `.deb` with `sudo apt install ./revunk_<version>_linux_<arch>.deb`.
+Each [GitHub release](https://github.com/jfmainville/revhunk/releases) has `revhunk` for Linux and macOS on `amd64` and `arm64`, as `.tar.gz` archives and `.deb` packages for Linux. Install a `.deb` with `sudo apt install ./revhunk_<version>_linux_<arch>.deb`.
 
-Run `revunk upgrade` to replace the binary with the latest release. The download is verified against `checksums.txt` before the binary is replaced. A `revunk` installed under `/usr/bin` from a `.deb` cannot be replaced, so the command downloads and verifies the matching `.deb` and prints the `sudo apt install` command to run.
+Run `revhunk upgrade` to replace the binary with the latest release. The download is verified against `checksums.txt` before the binary is replaced. A `revhunk` installed under `/usr/bin` from a `.deb` cannot be replaced, so the command downloads and verifies the matching `.deb` and prints the `sudo apt install` command to run.
 
 ## Commands
 
-| Task        | Command                                     |
-| ----------- | ------------------------------------------- |
-| Build       | `go build -o bin/revunk ./cmd/revunk`       |
-| Run the TUI | `go run ./cmd/revunk` or `./bin/revunk tui` |
-| Format      | `gofmt -w .`                                |
-| Vet         | `go vet ./...`                              |
-| Test        | `go test ./...`                             |
+| Task        | Command                                       |
+| ----------- | --------------------------------------------- |
+| Build       | `go build -o bin/revhunk ./cmd/revhunk`       |
+| Run the TUI | `go run ./cmd/revhunk` or `./bin/revhunk tui` |
+| Format      | `gofmt -w .`                                  |
+| Vet         | `go vet ./...`                                |
+| Test        | `go test ./...`                               |
 
 ## Status bar
 
@@ -32,7 +32,7 @@ The bar under the panes shows the mode on the left and messages on the right, ea
 
 ## Agent tab
 
-Run Revunk from inside a git repository. The **Agent** tab compares the current branch with its base branch, from their merge base to the working tree, so commits, staged and unstaged edits, and untracked files all show. Untracked files that are binary or larger than 1 MB are listed without a diff.
+Run Revhunk from inside a git repository. The **Agent** tab compares the current branch with its base branch, from their merge base to the working tree, so commits, staged and unstaged edits, and untracked files all show. Untracked files that are binary or larger than 1 MB are listed without a diff.
 
 - **commits** lists `all changes` and each commit on the branch. Selecting a commit shows only that commit's diff. The pane takes at most 10 rows, or a third of the height when that is smaller, and scrolls to keep the selected commit in view.
 - **files** lists the changed files grouped by directory, each with its added and removed line counts, and the totals in the pane title. Reviewed files move to a **Reviewed** section at the bottom, listed by full path. Marking a file reviewed from this pane selects the next file still to review. Selecting a file scrolls the diff to it, and moving through the diff keeps the file under the cursor selected, marked with a yellow bar.
@@ -41,13 +41,13 @@ Run Revunk from inside a git repository. The **Agent** tab compares the current 
 - **comments**, hidden until `t` is pressed, lists every comment on the branch with its file, lines, commit, and state. `enter` jumps to the selected comment, switching to its commit view when needed, `x` resolves or reopens it, and `dd` deletes it. Resolved comments show a `check` icon and the `resolved` state.
 - A file marked viewed collapses and stays viewed until its diff changes. The reload notices the change, on the Agent tab and in a pull request's review diff, and expands the file again as not viewed.
 
-Comments and viewed state are saved per branch in `.git/revunk.json`. When Revunk starts, it drops the comments and viewed state of branches that no longer exist locally, or whose upstream is gone after a `git fetch --prune`. The current branch, even a detached `HEAD`, is always kept.
+Comments and viewed state are saved per branch in `.git/revhunk.json`. When Revhunk starts, it drops the comments and viewed state of branches that no longer exist locally, or whose upstream is gone after a `git fetch --prune`. The current branch, even a detached `HEAD`, is always kept.
 
-`S` sends the comments not sent yet to the Claude Code or opencode session open in this repository, and `y` copies the same text to the clipboard. The text lists each comment with its ID, file, lines, commit, the commented code, and the replies so far, and asks the agent to answer each one with `revunk reply <id> "<text>"`. `S` uses the multiplexer Revunk runs in: `tuios` when `TUIOS_PANE_ID` is set, `herdr` when `HERDR_PANE_ID` is set, and an error otherwise. It picks the first Claude Code or opencode pane whose directory is inside the repository, skipping the pane Revunk runs in, from `tuios list-agents --json` or `herdr agent list`. With no such pane, it starts Claude Code in a new pane next to Revunk. It submits the text with `herdr agent prompt`, or queues it with `tuios queue -w`, and marks the comments sent once the multiplexer accepts it. With `tuios`, a queued message the agent never takes shows in the Inbox instead. Comments stay drafts when sending fails.
+`S` sends the comments not sent yet to the Claude Code or opencode session open in this repository, and `y` copies the same text to the clipboard. The text lists each comment with its ID, file, lines, commit, the commented code, and the replies so far, and asks the agent to answer each one with `revhunk reply <id> "<text>"`. `S` uses the multiplexer Revhunk runs in: `tuios` when `TUIOS_PANE_ID` is set, `herdr` when `HERDR_PANE_ID` is set, and an error otherwise. It picks the first Claude Code or opencode pane whose directory is inside the repository, skipping the pane Revhunk runs in, from `tuios list-agents --json` or `herdr agent list`. With no such pane, it starts Claude Code in a new pane next to Revhunk. It submits the text with `herdr agent prompt`, or queues it with `tuios queue -w`, and marks the comments sent once the multiplexer accepts it. With `tuios`, a queued message the agent never takes shows in the Inbox instead. Comments stay drafts when sending fails.
 
-`gf` hands the pane to `$VISUAL`, else `$EDITOR`, else `nvim`, run as `<editor> +<line> <file>` from the repository root, and Revunk comes back and refreshes when the editor exits. On a removed line it opens the nearest line that still exists.
+`gf` hands the pane to `$VISUAL`, else `$EDITOR`, else `nvim`, run as `<editor> +<line> <file>` from the repository root, and Revhunk comes back and refreshes when the editor exits. On a removed line it opens the nearest line that still exists.
 
-Revunk reloads commits, the diff, viewed state, and comments every 2 seconds, keeping the cursor on the same line. New commits and file edits therefore show up on their own, and checking out another branch switches the review, its comments, and its viewed state to that branch, and agent replies appear under their comment, which moves from `draft` to `sent` to `replied`. Once the agent has replied, `r` opens an editor under the comment to answer it. Your reply shows as `your reply` after a `reply` icon and turns the comment back into a `draft`, so the next `S` sends it again with the whole thread. A comment stays until you delete it with `dd` or `DD`. `x` resolves the comment under the cursor instead: it leaves the diff and is no longer sent to the agent, but stays in the comments pane, where `x` reopens it. Comments on a file that no longer exists in the working tree are deleted automatically, except comments on the removed lines or the whole file when the branch deletes that file. Replies work with any agent that can run shell commands, since the prompt gives the full path of the running `revunk` binary.
+Revhunk reloads commits, the diff, viewed state, and comments every 2 seconds, keeping the cursor on the same line. New commits and file edits therefore show up on their own, and checking out another branch switches the review, its comments, and its viewed state to that branch, and agent replies appear under their comment, which moves from `draft` to `sent` to `replied`. Once the agent has replied, `r` opens an editor under the comment to answer it. Your reply shows as `your reply` after a `reply` icon and turns the comment back into a `draft`, so the next `S` sends it again with the whole thread. A comment stays until you delete it with `dd` or `DD`. `x` resolves the comment under the cursor instead: it leaves the diff and is no longer sent to the agent, but stays in the comments pane, where `x` reopens it. Comments on a file that no longer exists in the working tree are deleted automatically, except comments on the removed lines or the whole file when the branch deletes that file. Replies work with any agent that can run shell commands, since the prompt gives the full path of the running `revhunk` binary.
 
 ### Keys
 
@@ -166,28 +166,28 @@ The assignee and reviewer pickers list the users who can be assigned in the repo
 ## CLI
 
 ```
-revunk [-base <branch>] [tui]   Launch the terminal review interface (default)
-revunk -cleanup                 Delete .git/revunk.json and exit
-revunk -version                 Print the version and exit
+revhunk [-base <branch>] [tui]   Launch the terminal review interface (default)
+revhunk -cleanup                 Delete .git/revhunk.json and exit
+revhunk -version                 Print the version and exit
 ```
 
-Coding agents answer comments with `revunk reply <id> <text>`, which the prompt sent by `S` explains, so it is left out of `--help`.
+Coding agents answer comments with `revhunk reply <id> <text>`, which the prompt sent by `S` explains, so it is left out of `--help`.
 
 `-base` sets the branch to compare against. It defaults to the remote's default branch (`origin/HEAD`), or `main` when there is none.
 
-`-cleanup` deletes `.git/revunk.json`, removing every saved comment and viewed file for all branches and pull requests, then exits without opening the interface.
+`-cleanup` deletes `.git/revhunk.json`, removing every saved comment and viewed file for all branches and pull requests, then exits without opening the interface.
 
-`-version` prints the release version, such as `revunk 1.4.0`, or `revunk dev` for a binary built from source.
+`-version` prints the release version, such as `revhunk 1.4.0`, or `revhunk dev` for a binary built from source.
 
 ## Configuration
 
-Revunk reads `config.toml` from `~/.config/revunk/`, or from `$XDG_CONFIG_HOME/revunk/` when that is set, to set the base branch, the leader key, and key bindings. Flags override it. The [configuration guide](docs/configuration.md) has a sample file and the rules.
+Revhunk reads `config.toml` from `~/.config/revhunk/`, or from `$XDG_CONFIG_HOME/revhunk/` when that is set, to set the base branch, the leader key, and key bindings. Flags override it. The [configuration guide](docs/configuration.md) has a sample file and the rules.
 
 ## Project layout
 
 | Package                    | Responsibility                                                                                                                                                                     |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cmd/revunk`               | CLI entry point and dependency wiring                                                                                                                                              |
+| `cmd/revhunk`              | CLI entry point and dependency wiring                                                                                                                                              |
 | `internal/review`          | Review and pull request domain types, diff line parsing, the `Source`, `Store`, `Host`, and `Agent` boundaries, and the `Service` that all clients use. It has no UI dependencies. |
 | `internal/provider/git`    | Local git provider implementing `review.Source` for the commits on the current branch                                                                                              |
 | `internal/provider/github` | GitHub provider through `gh`, implementing `review.Host` for pull requests, and `review.Source` and `review.Store` for a pull request's review diff                                |

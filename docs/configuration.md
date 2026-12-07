@@ -1,6 +1,6 @@
 # Configuration
 
-Revunk reads `config.toml` when it starts. The file lives under `$XDG_CONFIG_HOME/revunk/`, or under `~/.config/revunk/` when `XDG_CONFIG_HOME` is unset or relative. A missing file keeps the defaults.
+Revhunk reads `config.toml` when it starts. The file lives under `$XDG_CONFIG_HOME/revhunk/`, or under `~/.config/revhunk/` when `XDG_CONFIG_HOME` is unset or relative. A missing file keeps the defaults.
 
 ## Precedence
 
@@ -119,8 +119,8 @@ Each row is one setting. `Keybinding` is the field name in `keyMap` in `internal
 | `leader`                 | -                 | `space`                      | Key that starts leader sequences, the same as `-leader`.                                                             |
 | `theme`                  | -                 | `catppuccin`                 | Color theme, one of the names in [Themes](#themes).                                                                  |
 | `agent`                  | -                 | Unset, so ask when needed    | Agent that receives sent comments. See [Default agent](#default-agent).                                              |
-| `keys.quit`              | `Quit`            | `q`                          | Quit Revunk.                                                                                                         |
-| `keys.force-quit`        | `ForceQuit`       | `ctrl+c`                     | Quit Revunk immediately.                                                                                             |
+| `keys.quit`              | `Quit`            | `q`                          | Quit Revhunk.                                                                                                        |
+| `keys.force-quit`        | `ForceQuit`       | `ctrl+c`                     | Quit Revhunk immediately.                                                                                            |
 | `keys.help`              | `Help`            | `?`                          | Show the help screen.                                                                                                |
 | `keys.next-focus`        | `NextFocus`       | `tab`                        | Cycle focus to the next pane or tab.                                                                                 |
 | `keys.prev-focus`        | `PrevFocus`       | `shift+tab`                  | Cycle focus to the previous pane or tab.                                                                             |
@@ -204,7 +204,7 @@ Each row is one setting. `Keybinding` is the field name in `keyMap` in `internal
 
 ## Themes
 
-`theme` takes one of the names below, the same names as herdr's `[theme] name` setting. Revunk accepts only these names, and an unknown name stops `revunk` when the interface starts. `terminal` is not available because it uses the host terminal's own ANSI colors.
+`theme` takes one of the names below, the same names as herdr's `[theme] name` setting. Revhunk accepts only these names, and an unknown name stops `revhunk` when the interface starts. `terminal` is not available because it uses the host terminal's own ANSI colors.
 
 | Theme              | Variant |
 | ------------------ | ------- |
@@ -228,11 +228,11 @@ Each row is one setting. `Keybinding` is the field name in `keyMap` in `internal
 
 ## Default agent
 
-Revunk lists the agents open in the repository in the current herdr or tuios session when you send comments.
+Revhunk lists the agents open in the repository in the current herdr or tuios session when you send comments.
 
-- With `agent` set, comments go to the first open agent of that name, matched without case. When none is open, Revunk sends nothing and says so, and asks for another agent when others are open.
-- Without `agent`, one open agent receives the comments directly, and with none open Revunk starts a new Claude Code pane. Several open agents bring up a picker.
-- Picking an agent, from the send picker or with `keys.agent`, saves its name as `agent` in the config file. Revunk rewrites only that line, so comments and other settings stay as they are.
+- With `agent` set, comments go to the first open agent of that name, matched without case. When none is open, Revhunk sends nothing and says so, and asks for another agent when others are open.
+- Without `agent`, one open agent receives the comments directly, and with none open Revhunk starts a new Claude Code pane. Several open agents bring up a picker.
+- Picking an agent, from the send picker or with `keys.agent`, saves its name as `agent` in the config file. Revhunk rewrites only that line, so comments and other settings stay as they are.
 
 ## Key bindings
 
@@ -242,8 +242,8 @@ The keys of a binding replace its defaults, so `quit = ["q", "ctrl+q"]` keeps `q
 
 ## Errors
 
-Revunk stops with an error naming the file when the config is invalid. This covers a syntax error, an unknown setting, a value of the wrong type, an empty `base` or `leader`, and an empty key string. `revunk` and `revunk reply` both check the file. An unknown `theme` or key binding name stops `revunk` when the interface starts, and `revunk reply` does not apply them.
+Revhunk stops with an error naming the file when the config is invalid. This covers a syntax error, an unknown setting, a value of the wrong type, an empty `base` or `leader`, and an empty key string. `revhunk` and `revhunk reply` both check the file. An unknown `theme` or key binding name stops `revhunk` when the interface starts, and `revhunk reply` does not apply them.
 
 ## Compatibility
 
-Without a config file, Revunk behaves as before. Nothing has to migrate, and every existing flag keeps working.
+Without a config file, Revhunk behaves as before. Nothing has to migrate, and every existing flag keeps working.

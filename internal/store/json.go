@@ -12,7 +12,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 type state struct {

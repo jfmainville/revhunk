@@ -536,7 +536,7 @@ func (s *Service) prompt(ctx context.Context) (string, []Comment, error) {
 	}
 	command := s.ReplyCommand
 	if command == "" {
-		command = "revunk"
+		command = "revhunk"
 	}
 	files := map[string][]File{}
 	var b strings.Builder

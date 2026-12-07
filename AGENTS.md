@@ -1,11 +1,11 @@
 # AGENTS.md
 
-Revunk is a pull request review tool written in Go with a Bubble Tea terminal interface.
+Revhunk is a pull request review tool written in Go with a Bubble Tea terminal interface.
 
 ## Commands
 
-- Build: `go build -o bin/revunk ./cmd/revunk`
-- Run: `go run ./cmd/revunk`
+- Build: `go build -o bin/revhunk ./cmd/revhunk`
+- Run: `go run ./cmd/revhunk`
 - Format: `gofmt -w .`
 - Vet: `go vet ./...`
 - Test: `go test ./...`
@@ -21,7 +21,7 @@ Format, vet, and test must all pass before every commit. CI runs the same checks
 - `internal/store` implements `review.Store`.
 - `internal/tui` is the only package that imports Charm libraries (`bubbletea`, `bubbles`, `lipgloss`).
 - Every key binding lives in `defaultKeys()` in `internal/tui/keys.go`, with the help screen and footer hints. Match keys with `is(key, m.keys.X)`, never by comparing key strings.
-- `cmd/revunk` only parses arguments and wires dependencies together.
+- `cmd/revhunk` only parses arguments and wires dependencies together.
 
 ## Simplicity
 
@@ -45,7 +45,7 @@ Choose the simplest solution that fully meets the requirement.
 
 ## Docs
 
-- `README.md` covers what Revunk is, its requirements, commands, keys, CLI usage, and project layout. Never edit it unless the user asks, and then change only what they asked for.
+- `README.md` covers what Revhunk is, its requirements, commands, keys, CLI usage, and project layout. Never edit it unless the user asks, and then change only what they asked for.
 - Put longer technical docs (architecture, design decisions) in `docs/`, short and focused on what the code can't show.
 - Document only what exists. No roadmaps, placeholders, or "not implemented yet" notes.
 - Format Markdown with `npx prettier --write`.

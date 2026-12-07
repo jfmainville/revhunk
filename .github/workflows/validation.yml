@@ -1,4 +1,4 @@
-name: Complete the validations for Revunk
+name: Complete the validations for Revhunk
 
 on:
   pull_request:

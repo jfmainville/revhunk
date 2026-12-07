@@ -86,7 +86,7 @@ func applyTheme(p palette) {
 	primaryStyle = lipgloss.NewStyle().Foreground(colorPrimary)
 	errorStyle = lipgloss.NewStyle().Foreground(colorError)
 
-	syntax = chroma.MustNewStyle("revunk", chroma.StyleEntries{
+	syntax = chroma.MustNewStyle("revhunk", chroma.StyleEntries{
 		chroma.Text:              hex(p.text),
 		chroma.Keyword:           hex(p.accent),
 		chroma.KeywordType:       hex(p.accent),

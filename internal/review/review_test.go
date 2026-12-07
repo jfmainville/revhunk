@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jfmainville/revunk/internal/review"
-	"github.com/jfmainville/revunk/internal/store"
+	"github.com/jfmainville/revhunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/store"
 )
 
 type fakeSource struct {
@@ -67,7 +67,7 @@ func idOf(t *testing.T, svc *review.Service, body string) string {
 
 func newStore(t *testing.T) *store.JSON {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "revunk.json"))
+	s, err := store.Open(filepath.Join(t.TempDir(), "revhunk.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,12 +456,12 @@ func promptService(t *testing.T, agent review.Agent) *review.Service {
 
 func TestPromptListsEveryCommentWithItsCode(t *testing.T) {
 	svc := promptService(t, nil)
-	svc.ReplyCommand = "/bin/revunk"
+	svc.ReplyCommand = "/bin/revhunk"
 	got, err := svc.Prompt(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Address these review comments on branch feature. After handling each comment, reply to it with `/bin/revunk reply <id> \"<what you changed, or your answer>\"`.\n" +
+	want := "Address these review comments on branch feature. After handling each comment, reply to it with `/bin/revhunk reply <id> \"<what you changed, or your answer>\"`.\n" +
 		"\n## 1. issue on a.go lines 1-2 (id " + idOf(t, svc, "fix it") + ")\n\n```\nkeep\nnew\n```\n\nfix it\n" +
 		"\n## 2. question on a.go removed line 2 (id " + idOf(t, svc, "why remove?") + ")\n\n```\nold\n```\n\nwhy remove?\n" +
 		"\n## 3. nit on a.go (id " + idOf(t, svc, "whole file") + ")\n\nwhole file\n" +
@@ -575,9 +575,9 @@ func TestPreferredPane(t *testing.T) {
 	}
 }
 
-func TestPromptDefaultsReplyCommandToRevunk(t *testing.T) {
+func TestPromptDefaultsReplyCommandToRevhunk(t *testing.T) {
 	got, err := promptService(t, nil).Prompt(context.Background())
-	if err != nil || !strings.Contains(got, "`revunk reply <id>") {
+	if err != nil || !strings.Contains(got, "`revhunk reply <id>") {
 		t.Fatalf("Prompt = %q, %v", got, err)
 	}
 }

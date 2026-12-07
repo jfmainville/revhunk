@@ -35,7 +35,7 @@ func (u Updater) Run(ctx context.Context, exe, version string, out io.Writer) er
 	}
 	latest := strings.TrimPrefix(tag, "v")
 	if latest == version {
-		_, err = fmt.Fprintf(out, "revunk %s is up to date\n", version)
+		_, err = fmt.Fprintf(out, "revhunk %s is up to date\n", version)
 		return err
 	}
 	sums, err := u.get(ctx, u.releaseURL(tag, "checksums.txt"))
@@ -45,7 +45,7 @@ func (u Updater) Run(ctx context.Context, exe, version string, out io.Writer) er
 	if filepath.Dir(exe) == "/usr/bin" {
 		return u.debPackage(ctx, exe, tag, sums, out)
 	}
-	name := fmt.Sprintf("revunk_%s_%s_%s.tar.gz", latest, runtime.GOOS, runtime.GOARCH)
+	name := fmt.Sprintf("revhunk_%s_%s_%s.tar.gz", latest, runtime.GOOS, runtime.GOARCH)
 	archive, err := u.verified(ctx, tag, name, sums)
 	if err != nil {
 		return err
@@ -57,18 +57,18 @@ func (u Updater) Run(ctx context.Context, exe, version string, out io.Writer) er
 	if err := replace(exe, bin); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "upgraded revunk from %s to %s\n", version, latest)
+	_, err = fmt.Fprintf(out, "upgraded revhunk from %s to %s\n", version, latest)
 	return err
 }
 
 func (u Updater) debPackage(ctx context.Context, exe, tag string, sums []byte, out io.Writer) error {
 	latest := strings.TrimPrefix(tag, "v")
-	name := fmt.Sprintf("revunk_%s_linux_%s.deb", latest, runtime.GOARCH)
+	name := fmt.Sprintf("revhunk_%s_linux_%s.deb", latest, runtime.GOARCH)
 	deb, err := u.verified(ctx, tag, name, sums)
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "revunk-upgrade-")
+	dir, err := os.MkdirTemp("", "revhunk-upgrade-")
 	if err != nil {
 		return err
 	}
@@ -76,7 +76,7 @@ func (u Updater) debPackage(ctx context.Context, exe, tag string, sums []byte, o
 	if err := os.WriteFile(path, deb, 0o644); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "%s is installed from a Debian package, so it cannot be replaced.\nDownloaded and verified revunk %s.\nUpgrade with: sudo apt install %s\n", exe, latest, path)
+	_, err = fmt.Fprintf(out, "%s is installed from a Debian package, so it cannot be replaced.\nDownloaded and verified revhunk %s.\nUpgrade with: sudo apt install %s\n", exe, latest, path)
 	return err
 }
 
@@ -152,19 +152,19 @@ func binary(archive []byte) ([]byte, error) {
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil, errors.New("archive has no revunk binary")
+			return nil, errors.New("archive has no revhunk binary")
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read archive: %w", err)
 		}
-		if hdr.Typeflag == tar.TypeReg && filepath.Base(hdr.Name) == "revunk" {
+		if hdr.Typeflag == tar.TypeReg && filepath.Base(hdr.Name) == "revhunk" {
 			return io.ReadAll(tr)
 		}
 	}
 }
 
 func replace(exe string, bin []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(exe), ".revunk-upgrade-*")
+	tmp, err := os.CreateTemp(filepath.Dir(exe), ".revhunk-upgrade-*")
 	if errors.Is(err, fs.ErrPermission) {
 		return fmt.Errorf("cannot write to %s, rerun with sudo: %w", filepath.Dir(exe), err)
 	}

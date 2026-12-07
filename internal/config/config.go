@@ -31,7 +31,7 @@ func Path() (string, error) {
 		}
 		dir = filepath.Join(home, ".config")
 	}
-	return filepath.Join(dir, "revunk", "config.toml"), nil
+	return filepath.Join(dir, "revhunk", "config.toml"), nil
 }
 
 func Load(path string) (Config, error) {

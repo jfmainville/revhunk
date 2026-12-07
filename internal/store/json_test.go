@@ -7,12 +7,12 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 func TestStatePersistsAcrossOpen(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "nested", "revunk.json")
+	path := filepath.Join(t.TempDir(), "nested", "revhunk.json")
 	s, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestOpenFailsOnCorruptOrUnreadableFile(t *testing.T) {
 func TestWritesFailWhenDirectoryIsNotWritable(t *testing.T) {
 	ctx := context.Background()
 	blocker := filepath.Join(t.TempDir(), "sub")
-	s, err := Open(filepath.Join(blocker, "revunk.json"))
+	s, err := Open(filepath.Join(blocker, "revhunk.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

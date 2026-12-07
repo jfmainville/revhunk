@@ -37,7 +37,7 @@ func tarball(t *testing.T, name string, body []byte) []byte {
 }
 
 func archiveName() string {
-	return fmt.Sprintf("revunk_1.2.0_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	return fmt.Sprintf("revhunk_1.2.0_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
 }
 
 func release(t *testing.T, archive []byte) map[string][]byte {
@@ -49,7 +49,7 @@ func release(t *testing.T, archive []byte) map[string][]byte {
 	var sums strings.Builder
 	for name, body := range map[string][]byte{
 		archiveName(): archive,
-		fmt.Sprintf("revunk_1.2.0_linux_%s.deb", runtime.GOARCH): deb,
+		fmt.Sprintf("revhunk_1.2.0_linux_%s.deb", runtime.GOARCH): deb,
 	} {
 		sum := sha256.Sum256(body)
 		fmt.Fprintf(&sums, "%x  %s\n", sum, name)
@@ -76,8 +76,8 @@ func server(t *testing.T, files map[string][]byte) Updater {
 }
 
 func TestRunReplacesBinaryWithVerifiedRelease(t *testing.T) {
-	files := release(t, tarball(t, "revunk", []byte("new binary")))
-	exe := filepath.Join(t.TempDir(), "revunk")
+	files := release(t, tarball(t, "revhunk", []byte("new binary")))
+	exe := filepath.Join(t.TempDir(), "revhunk")
 	if err := os.WriteFile(exe, []byte("old binary"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -99,13 +99,13 @@ func TestRunReplacesBinaryWithVerifiedRelease(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("directory has %d entries, want only the binary", len(entries))
 	}
-	if !strings.Contains(out.String(), "upgraded revunk from 1.1.0 to 1.2.0") {
+	if !strings.Contains(out.String(), "upgraded revhunk from 1.1.0 to 1.2.0") {
 		t.Fatalf("output = %q", out.String())
 	}
 }
 
 func TestRunReportsUpToDateWithoutDownloading(t *testing.T) {
-	exe := filepath.Join(t.TempDir(), "revunk")
+	exe := filepath.Join(t.TempDir(), "revhunk")
 	if err := os.WriteFile(exe, []byte("current"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -126,14 +126,14 @@ func TestRunReportsUpToDateWithoutDownloading(t *testing.T) {
 
 func TestRunRefusesDevelopmentBuilds(t *testing.T) {
 	var out strings.Builder
-	err := server(t, nil).Run(context.Background(), "/home/me/bin/revunk", "dev", &out)
+	err := server(t, nil).Run(context.Background(), "/home/me/bin/revhunk", "dev", &out)
 	if err == nil || !strings.Contains(err.Error(), "development builds") {
 		t.Fatalf("error = %v, want a development build refusal", err)
 	}
 }
 
 func TestRunFailsWithoutReplacingBinary(t *testing.T) {
-	good := tarball(t, "revunk", []byte("new binary"))
+	good := tarball(t, "revhunk", []byte("new binary"))
 	cases := map[string]struct {
 		files map[string][]byte
 		want  string
@@ -156,7 +156,7 @@ func TestRunFailsWithoutReplacingBinary(t *testing.T) {
 		},
 		"archive without binary": {
 			files: release(t, tarball(t, "README.md", []byte("readme"))),
-			want:  "archive has no revunk binary",
+			want:  "archive has no revhunk binary",
 		},
 		"latest release without tag": {
 			files: map[string][]byte{"/api/releases/latest": []byte(`{}`)},
@@ -173,7 +173,7 @@ func TestRunFailsWithoutReplacingBinary(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			exe := filepath.Join(t.TempDir(), "revunk")
+			exe := filepath.Join(t.TempDir(), "revhunk")
 			if err := os.WriteFile(exe, []byte("old binary"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -196,7 +196,7 @@ func TestRunSuggestsSudoWhenDirectoryIsReadOnly(t *testing.T) {
 		t.Skip("root can write to read-only directories")
 	}
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "revunk")
+	exe := filepath.Join(dir, "revhunk")
 	if err := os.WriteFile(exe, []byte("old binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestRunSuggestsSudoWhenDirectoryIsReadOnly(t *testing.T) {
 	})
 	var out strings.Builder
 
-	err := server(t, release(t, tarball(t, "revunk", []byte("new binary")))).Run(context.Background(), exe, "1.1.0", &out)
+	err := server(t, release(t, tarball(t, "revhunk", []byte("new binary")))).Run(context.Background(), exe, "1.1.0", &out)
 
 	if err == nil || !strings.Contains(err.Error(), "rerun with sudo") {
 		t.Fatalf("error = %v, want a sudo hint", err)
@@ -224,7 +224,7 @@ func TestRunDownloadsDebianPackageForUsrBinInstalls(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	var out strings.Builder
 
-	err := server(t, release(t, tarball(t, "revunk", []byte("unused")))).Run(context.Background(), "/usr/bin/revunk", "1.1.0", &out)
+	err := server(t, release(t, tarball(t, "revhunk", []byte("unused")))).Run(context.Background(), "/usr/bin/revhunk", "1.1.0", &out)
 
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestRunDownloadsDebianPackageForUsrBinInstalls(t *testing.T) {
 	if !strings.Contains(out.String(), "sudo apt install") {
 		t.Fatalf("output = %q, want apt guidance", out.String())
 	}
-	paths, _ := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), "revunk-upgrade-*", "revunk_1.2.0_linux_*.deb"))
+	paths, _ := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), "revhunk-upgrade-*", "revhunk_1.2.0_linux_*.deb"))
 	if len(paths) != 1 {
 		t.Fatalf("downloaded packages = %q, want one .deb", paths)
 	}
@@ -242,19 +242,19 @@ func TestRunDownloadsDebianPackageForUsrBinInstalls(t *testing.T) {
 }
 
 func TestChecksumFindsNamedFile(t *testing.T) {
-	sums := []byte("aaa  revunk_1.2.0_linux_amd64.tar.gz\nbbb  revunk_1.2.0_linux_arm64.tar.gz\n")
+	sums := []byte("aaa  revhunk_1.2.0_linux_amd64.tar.gz\nbbb  revhunk_1.2.0_linux_arm64.tar.gz\n")
 
-	got, err := checksum(sums, "revunk_1.2.0_linux_arm64.tar.gz")
+	got, err := checksum(sums, "revhunk_1.2.0_linux_arm64.tar.gz")
 	if err != nil || got != "bbb" {
 		t.Fatalf("checksum = %q, %v, want bbb", got, err)
 	}
-	if _, err := checksum(sums, "revunk_1.2.0_darwin_amd64.tar.gz"); err == nil {
+	if _, err := checksum(sums, "revhunk_1.2.0_darwin_amd64.tar.gz"); err == nil {
 		t.Fatal("checksum of an unlisted file should fail")
 	}
 }
 
-func TestBinaryReturnsRevunkEntry(t *testing.T) {
-	archive := tarball(t, "revunk", []byte("the binary"))
+func TestBinaryReturnsRevhunkEntry(t *testing.T) {
+	archive := tarball(t, "revhunk", []byte("the binary"))
 	got, err := binary(archive)
 	if err != nil || string(got) != "the binary" {
 		t.Fatalf("binary = %q, %v", got, err)

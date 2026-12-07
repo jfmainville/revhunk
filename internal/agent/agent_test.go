@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 func fakeBinary(t *testing.T, name, body string) string {
@@ -105,7 +105,7 @@ func TestPromptStartsNewPaneInsideHerdr(t *testing.T) {
 	if err != nil || name != "a new Claude Code pane" {
 		t.Fatalf("Prompt = %q, %v", name, err)
 	}
-	want := []string{"pane split --current --direction right --cwd /repo --no-focus", "agent start revunk-w1-p9 --kind claude --pane w1:p9", "agent prompt w1:p9 fix it"}
+	want := []string{"pane split --current --direction right --cwd /repo --no-focus", "agent start revhunk-w1-p9 --kind claude --pane w1:p9", "agent prompt w1:p9 fix it"}
 	if got := calls(t, log); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("calls = %q", got)
 	}

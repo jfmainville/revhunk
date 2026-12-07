@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/jfmainville/revunk/internal/review"
+	"github.com/jfmainville/revhunk/internal/review"
 )
 
 var multiplexers = []struct {
@@ -31,7 +31,7 @@ func New(dir string) review.Agent {
 
 type noMultiplexer struct{}
 
-var errNoMultiplexer = errors.New("no multiplexer found, run Revunk inside herdr or tuios")
+var errNoMultiplexer = errors.New("no multiplexer found, run Revhunk inside herdr or tuios")
 
 func (noMultiplexer) Panes(context.Context) ([]review.AgentPane, error) {
 	return nil, errNoMultiplexer
@@ -114,7 +114,7 @@ func (a Agent) start(ctx context.Context) (string, error) {
 		return "", errors.New("herdr pane split returned no pane")
 	}
 	pane := split.Result.Pane.PaneID
-	_, err = run(ctx, "agent", "start", "revunk-"+strings.ReplaceAll(pane, ":", "-"), "--kind", "claude", "--pane", pane)
+	_, err = run(ctx, "agent", "start", "revhunk-"+strings.ReplaceAll(pane, ":", "-"), "--kind", "claude", "--pane", pane)
 	return pane, err
 }
 
