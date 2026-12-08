@@ -41,7 +41,7 @@ Run these commands from the repository root:
 | Test     | `go test ./...`                         |
 | Coverage | `go test -cover ./...`                  |
 
-Format, vet, and test must pass before submitting changes.
+GitHub Actions performs formatting, vet, and test validations for pull requests. All validation checks must pass before merge.
 
 ## Coding conventions
 
