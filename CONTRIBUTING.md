@@ -30,7 +30,7 @@ go run ./cmd/revhunk
 
 ## Development commands
 
-Run these commands from the repository root.
+Run these commands from the repository root:
 
 | Task     | Command                                 |
 | -------- | --------------------------------------- |
@@ -59,7 +59,7 @@ Search existing issues before opening a new issue. Include a clear description, 
 
 ## Pull requests
 
-1. Create a branch from the latest default branch.
+1. Create a branch from the latest default branch (`main`).
 2. Make and test your changes locally.
 3. Run `gofmt -w .`, `go vet ./...`, and `go test ./...`.
 4. Open a pull request with a clear description of the problem and solution.

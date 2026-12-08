@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing guide
+    url: https://github.com/jfmainville/revhunk/blob/main/CONTRIBUTING.md
+    about: Read the local setup and pull request workflow before contributing.
