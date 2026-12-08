@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a bug or unexpected behavior in Revhunk
+title: "fix: "
+labels:
+  - bug
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Describe the bug, its impact, and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: changes
+    attributes:
+      label: Changes
+      description: Provide steps to reproduce the issue and relevant environment details.
+      placeholder: |
+        Steps to reproduce:
+        1. Run `revhunk ...`
+        2. Open ...
+        3. See ...
+
+        Environment:
+        - Revhunk:
+        - OS:
+        - Terminal:
+        - Go:
+    validations:
+      required: true
+  - type: textarea
+    id: additional-notes
+    attributes:
+      label: Additional Notes
+      description: Add logs, screenshots, or any other relevant context.

@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest a feature or improvement for Revhunk
+title: "feat: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Describe the requested feature and the problem it solves.
+    validations:
+      required: true
+  - type: textarea
+    id: changes
+    attributes:
+      label: Changes
+      description: Describe the proposed behavior or user experience and any alternatives considered.
+    validations:
+      required: true
+  - type: textarea
+    id: additional-notes
+    attributes:
+      label: Additional Notes
+      description: Add examples, screenshots, or related references.

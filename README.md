@@ -183,6 +183,10 @@ Coding agents answer comments with `revhunk reply <id> <text>`, which the prompt
 
 Revhunk reads `config.toml` from `~/.config/revhunk/`, or from `$XDG_CONFIG_HOME/revhunk/` when that is set, to set the base branch, the leader key, and key bindings. Flags override it. The [configuration guide](docs/configuration.md) has a sample file and the rules.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, development commands, coding conventions, and the issue and pull request workflow.
+
 ## Project layout
 
 | Package                    | Responsibility                                                                                                                                                                     |
