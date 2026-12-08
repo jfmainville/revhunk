@@ -92,18 +92,21 @@ func TestTuiosPromptReportsStartErrors(t *testing.T) {
 
 func TestNewSelectsMultiplexerFromPaneEnvironment(t *testing.T) {
 	cases := map[string]struct {
-		tuios, herdr string
-		want         review.Agent
+		tuios, herdr, tmux string
+		want               review.Agent
 	}{
-		"tuios pane": {tuios: "w1", want: Tuios{Dir: "/repo"}},
-		"herdr pane": {herdr: "p1", want: Agent{Dir: "/repo"}},
-		"both panes": {tuios: "w1", herdr: "p1", want: Tuios{Dir: "/repo"}},
-		"no pane":    {want: noMultiplexer{}},
+		"tuios pane":     {tuios: "w1", want: Tuios{Dir: "/repo"}},
+		"herdr pane":     {herdr: "p1", want: Agent{Dir: "/repo"}},
+		"tmux pane":      {tmux: "%1", want: Tmux{Dir: "/repo"}},
+		"both panes":     {tuios: "w1", herdr: "p1", tmux: "%1", want: Tuios{Dir: "/repo"}},
+		"herdr and tmux": {herdr: "p1", tmux: "%1", want: Agent{Dir: "/repo"}},
+		"no pane":        {want: noMultiplexer{}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("TUIOS_PANE_ID", tc.tuios)
 			t.Setenv("HERDR_PANE_ID", tc.herdr)
+			t.Setenv("TMUX_PANE", tc.tmux)
 			if got := New("/repo"); got != tc.want {
 				t.Fatalf("New = %#v, want %#v", got, tc.want)
 			}
@@ -127,6 +130,7 @@ func TestHarnessNamesCoverCommonAgents(t *testing.T) {
 func TestNoMultiplexerReturnsErrors(t *testing.T) {
 	t.Setenv("TUIOS_PANE_ID", "")
 	t.Setenv("HERDR_PANE_ID", "")
+	t.Setenv("TMUX_PANE", "")
 	if _, err := New("/repo").Prompt(context.Background(), review.AgentPane{}, "fix it"); err == nil || !strings.Contains(err.Error(), "no multiplexer found") {
 		t.Fatalf("Prompt error = %v", err)
 	}
