@@ -18,6 +18,7 @@ var multiplexers = []struct {
 }{
 	{"TUIOS_PANE_ID", func(dir string) review.Agent { return Tuios{Dir: dir} }},
 	{"HERDR_PANE_ID", func(dir string) review.Agent { return Agent{Dir: dir} }},
+	{"TMUX_PANE", func(dir string) review.Agent { return Tmux{Dir: dir} }},
 }
 
 func New(dir string) review.Agent {
@@ -31,7 +32,7 @@ func New(dir string) review.Agent {
 
 type noMultiplexer struct{}
 
-var errNoMultiplexer = errors.New("no multiplexer found, run Revhunk inside herdr or tuios")
+var errNoMultiplexer = errors.New("no multiplexer found, run Revhunk inside herdr, tuios, or tmux")
 
 func (noMultiplexer) Panes(context.Context) ([]review.AgentPane, error) {
 	return nil, errNoMultiplexer
