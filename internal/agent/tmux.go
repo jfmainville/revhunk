@@ -31,7 +31,10 @@ func (t Tmux) Prompt(ctx context.Context, pane review.AgentPane, text string) (s
 	if pane.ID == os.Getenv("TMUX_PANE") {
 		return "", errors.New("cannot send a prompt to Revhunk's own tmux pane")
 	}
-	if _, err := tmuxRun(ctx, "send-keys", "-t", pane.ID, "-l", text); err != nil {
+	if _, err := tmuxRun(ctx, "set-buffer", text); err != nil {
+		return pane.Name, err
+	}
+	if _, err := tmuxRun(ctx, "paste-buffer", "-d", "-t", pane.ID); err != nil {
 		return pane.Name, err
 	}
 	_, err := tmuxRun(ctx, "send-keys", "-t", pane.ID, "Enter")

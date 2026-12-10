@@ -31,16 +31,16 @@ func TestTmuxPanesListsRecognizedAgentsInRepoExceptSelf(t *testing.T) {
 	}
 }
 
-func TestTmuxPromptSendsLiteralTextThenEnter(t *testing.T) {
+func TestTmuxPromptPastesLiteralTextThenEnter(t *testing.T) {
 	log := fakeTmux(t, "")
 	t.Setenv("TMUX_PANE", "%0")
 
-	name, err := tmuxPrompt(t, review.AgentPane{ID: "%1", Name: "Codex"})
+	name, err := Tmux{Dir: "/repo"}.Prompt(context.Background(), review.AgentPane{ID: "%1", Name: "Codex"}, "review this\n- carefully")
 
 	if err != nil || name != "Codex" {
 		t.Fatalf("Prompt = %q, %v", name, err)
 	}
-	want := []string{"send-keys -t %1 -l review this - carefully", "send-keys -t %1 Enter"}
+	want := []string{"set-buffer review this", "- carefully", "paste-buffer -d -t %1", "send-keys -t %1 Enter"}
 	if got := calls(t, log); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("calls = %q, want %q", got, want)
 	}
@@ -49,7 +49,7 @@ func TestTmuxPromptSendsLiteralTextThenEnter(t *testing.T) {
 func TestTmuxPromptReportsUnavailablePane(t *testing.T) {
 	fakeTmux(t, `echo "can't find pane"; exit 1`)
 	t.Setenv("TMUX_PANE", "%0")
-	if name, err := tmuxPrompt(t, review.AgentPane{ID: "%9", Name: "Codex"}); name != "Codex" || err == nil || !strings.Contains(err.Error(), "tmux send-keys") || !strings.Contains(err.Error(), "can't find pane") {
+	if name, err := tmuxPrompt(t, review.AgentPane{ID: "%9", Name: "Codex"}); name != "Codex" || err == nil || !strings.Contains(err.Error(), "tmux set-buffer") || !strings.Contains(err.Error(), "can't find pane") {
 		t.Fatalf("Prompt = %q, %v", name, err)
 	}
 }
