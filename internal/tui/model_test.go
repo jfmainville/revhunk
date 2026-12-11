@@ -24,7 +24,13 @@ import (
 type fakeSource struct {
 	commits []review.Commit
 	files   map[string][]review.File
+	base    string
 	err     error
+}
+
+func (f fakeSource) WithBase(base string) review.Source {
+	f.base = base
+	return f
 }
 
 func (f fakeSource) Commits(context.Context) ([]review.Commit, error) { return f.commits, f.err }
@@ -1041,7 +1047,7 @@ func TestCommentSaveErrorIsShown(t *testing.T) {
 func TestHelpOverlayAndQuit(t *testing.T) {
 	m, _ := loaded(t)
 	m, _ = press(t, m, "?")
-	if out := screen(m); !strings.Contains(out, "help · esc closes") || !strings.Contains(out, "mark file viewed") {
+	if out := screen(m); !strings.Contains(out, "help · esc closes") || !strings.Contains(out, "mark the file viewed") {
 		t.Fatalf("help not shown:\n%s", out)
 	}
 	m, cmd := press(t, m, "q", "?")

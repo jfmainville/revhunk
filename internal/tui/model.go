@@ -205,6 +205,7 @@ type Model struct {
 	host             review.Host
 	openReview       func(review.PullRequest) *review.Service
 	checkout         func(context.Context, review.PullRequest) error
+	localBranches    func(context.Context) ([]string, error)
 	pulls            pullsState
 	diff             *Model
 	diffGen          int
@@ -434,6 +435,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case pickerMsg:
 		m.modal.applyPicker(msg)
+		return m, nil
+	case localBranchesMsg:
+		m.applyLocalBranches(msg)
 		return m, nil
 	case panesMsg:
 		return m, m.applyPanes(msg)
@@ -789,6 +793,10 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case is(seq, k.Agent):
 			m.notice = "looking for agents…"
 			return m, m.listPanes(false)
+		case is(seq, k.ChangeBase) && m.pr.Number > 0:
+			return m, m.changeBase(m.pr)
+		case is(seq, k.ChangeBase):
+			return m, m.changeLocalBase()
 		case is(seq, k.EditPR) && m.pr.Number > 0:
 			return m, m.openModal(modalEdit, m.pr)
 		case m.host == nil || m.pr.Number > 0:
@@ -2532,10 +2540,18 @@ func (m Model) footer() string {
 	case m.focus == focusComments:
 		return hints(m.withEdit(m.keys.listHints()))
 	}
-	if m.pr.Number > 0 {
-		return hints(m.withEdit(append(m.keys.mainHints(), hint{desc: "actions", keys: []key.Binding{m.keys.Actions}})))
+	main := m.keys.mainHints()
+	if m.localBranches != nil || m.pr.Number > 0 {
+		desc := "base"
+		if m.pr.Number > 0 {
+			desc = "target"
+		}
+		main = append(main, hint{desc: desc, keys: []key.Binding{m.keys.ChangeBase}})
 	}
-	return hints(m.withEdit(m.keys.mainHints()))
+	if m.pr.Number > 0 {
+		main = append(main, hint{desc: "actions", keys: []key.Binding{m.keys.Actions}})
+	}
+	return hints(m.withEdit(main))
 }
 
 func (m Model) helpLines() []string {

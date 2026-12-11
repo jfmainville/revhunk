@@ -11,7 +11,7 @@ import (
 )
 
 func TestConfigNameIsKebabCase(t *testing.T) {
-	for field, want := range map[string]string{"OpenURL": "open-url", "EditPR": "edit-pr", "NextFocus": "next-focus", "InnerChange": "inner-change"} {
+	for field, want := range map[string]string{"OpenURL": "open-url", "EditPR": "edit-pr", "ChangeBase": "change-base", "NextFocus": "next-focus", "InnerChange": "inner-change"} {
 		if got := configName(field); got != want {
 			t.Errorf("configName(%q) = %q, want %q", field, got, want)
 		}
@@ -94,6 +94,28 @@ func TestPrefixAndRest(t *testing.T) {
 	}
 }
 
+func TestHelpListsOneCommandPerLineAndOmitsVimNavigation(t *testing.T) {
+	k := defaultKeys("space")
+	documented := map[string]bool{}
+	for _, section := range k.helpSections() {
+		for _, item := range section.hints {
+			if len(item.keys) > 1 {
+				t.Errorf("help row %q combines multiple commands", item.desc)
+			}
+			for _, binding := range item.keys {
+				for _, seq := range binding.Keys() {
+					documented[seq] = true
+				}
+			}
+		}
+	}
+	for _, binding := range []key.Binding{k.WindowLeft, k.WindowDown, k.WindowUp, k.WindowRight, k.Down, k.Up, k.Top, k.Bottom, k.HalfDown, k.HalfUp, k.PageDown, k.PageUp, k.NextFile, k.PrevFile, k.NextChange, k.PrevChange, k.NextMatch, k.PrevMatch, k.CharLeft, k.CharRight, k.WordNext, k.WordPrev, k.BigWordNext, k.BigWordPrev, k.LineStart, k.FirstNonBlank, k.LineEnd} {
+		if documented[strings.Join(binding.Keys(), ",")] {
+			t.Errorf("standard navigation binding %q should be omitted from help", binding.Keys())
+		}
+	}
+}
+
 func TestHintText(t *testing.T) {
 	k := defaultKeys("space")
 	pair := hint{keys: []key.Binding{k.Down, k.Up}}
@@ -133,7 +155,15 @@ func TestEveryBindingIsDocumented(t *testing.T) {
 			}
 		}
 	}
-	hidden := map[string]bool{"ctrl+c": true, "esc,?,q": true, "shift+tab": true, "backspace": true}
+	hidden := map[string]bool{
+		"ctrl+c": true, "esc,?,q": true, "shift+tab": true, "backspace": true,
+		"ctrl+w h": true, "ctrl+w j": true, "ctrl+w k": true, "ctrl+w l": true,
+		"j,down": true, "k,up": true, "g g": true, "G": true, "ctrl+d": true, "ctrl+u": true, "pgdown": true, "pgup,b": true,
+		"f,] f": true, "F,[ f": true, "h,}": true, "H,{": true, "n,ctrl+n": true, "N,ctrl+p": true,
+		"h,left": true, "l,right": true, "w": true, "b": true, "e": true, "W": true, "B": true, "0": true, "^": true, "$": true,
+		"j": true, "i": true, "a": true, "I": true, "A": true, "o": true, "O": true, "v": true, "V": true, "X": true, "p": true, "P": true,
+		"c i w": true, "c w": true, "d i w": true, "d w": true, "c $": true, "d $": true, "c 0,c ^": true, "d 0,d ^": true, "c e": true, "d e": true, "c c": true, "y y": true, "u": true, "ctrl+r": true,
+	}
 	for _, b := range k.all() {
 		if keys := strings.Join(b.Keys(), ","); !documented[keys] && !hidden[keys] {
 			t.Errorf("binding %q is missing from the help or hints", keys)

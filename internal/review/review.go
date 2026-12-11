@@ -322,6 +322,20 @@ func (s *Service) Branch() string {
 	return s.branch
 }
 
+type baseSource interface {
+	WithBase(string) Source
+}
+
+func (s *Service) WithBase(base string) (*Service, error) {
+	source, ok := s.source.(baseSource)
+	if !ok {
+		return nil, errors.New("the review source does not support changing its base")
+	}
+	next := *s
+	next.source = source.WithBase(base)
+	return &next, nil
+}
+
 func (s *Service) SyncBranch(ctx context.Context) (*Service, error) {
 	if s.CurrentBranch == nil {
 		return s, nil

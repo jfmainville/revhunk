@@ -12,6 +12,14 @@ import (
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
+func TestSourceWithBase(t *testing.T) {
+	source := Source{Dir: "/repo", Base: "main"}
+	changed, ok := source.WithBase("release").(Source)
+	if !ok || changed.Dir != source.Dir || changed.Base != "release" || source.Base != "main" {
+		t.Fatalf("WithBase should return a copy with the new base, source=%+v changed=%+v", source, changed)
+	}
+}
+
 func repo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
