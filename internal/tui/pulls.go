@@ -168,6 +168,11 @@ type openPRMsg struct {
 	err error
 }
 
+type targetPRMsg struct {
+	pr  review.PullRequest
+	err error
+}
+
 type detailMsg struct {
 	key    string
 	pr     review.PullRequest
@@ -283,6 +288,14 @@ func (m Model) fetchBranchPR() tea.Cmd {
 	return func() tea.Msg {
 		pr, err := host.BranchPullRequest(context.Background())
 		return openPRMsg{pr: pr, err: err}
+	}
+}
+
+func (m Model) fetchTargetPR() tea.Cmd {
+	host := m.host
+	return func() tea.Msg {
+		pr, err := host.BranchPullRequest(context.Background())
+		return targetPRMsg{pr: pr, err: err}
 	}
 }
 

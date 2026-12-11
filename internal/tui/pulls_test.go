@@ -1326,6 +1326,31 @@ func TestTabAtFindsTheLabelUnderX(t *testing.T) {
 	}
 }
 
+func TestAgentViewCanChangeBranchPullRequestBase(t *testing.T) {
+	m, host := pullsModel(t)
+	host.branches = []string{"main", "release"}
+	m = pressRun(t, m, "1")
+	if !strings.Contains(ansi.Strip(m.footer()), "gb target") {
+		t.Fatalf("the Agent view footer should offer gb:\n%s", ansi.Strip(m.footer()))
+	}
+	m = pressRun(t, m, "g", "b")
+	if !host.has("branch") || !m.modal.open || m.modal.kind != modalTarget {
+		t.Fatalf("gb should find the current branch pull request and open its target picker, calls=%q:\n%s", host.calls, screen(m))
+	}
+	m = pressRun(t, m, "enter", "j", "enter", "ctrl+s")
+	if m.tab != tabAgent || !host.has("edit o/r#7 Add login|Adds **login** support into release") || host.details["o/r#7"].Base != "release" || m.notice != "changed the target branch of #7 to release" {
+		t.Fatalf("retargeting from the Agent view should update its branch pull request, calls=%q notice=%q", host.calls, m.notice)
+	}
+
+	missing, missingHost := pullsModel(t)
+	missing = pressRun(t, missing, "1")
+	missingHost.detailErr = errors.New("no pull requests found for branch")
+	missing = pressRun(t, missing, "g", "b")
+	if missing.modal.open || !strings.Contains(statusText(missing), "no pull requests found for branch") {
+		t.Fatalf("the Agent view should explain when its branch has no pull request:\n%s", screen(missing))
+	}
+}
+
 func TestAgentTabOpensTheBranchPullRequest(t *testing.T) {
 	m, host := pullsModel(t)
 	if m = pressRun(t, m, "1", "g", "e"); host.has("branch") || m.modal.open {
