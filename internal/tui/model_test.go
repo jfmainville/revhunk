@@ -1041,7 +1041,7 @@ func TestCommentSaveErrorIsShown(t *testing.T) {
 func TestHelpOverlayAndQuit(t *testing.T) {
 	m, _ := loaded(t)
 	m, _ = press(t, m, "?")
-	if out := screen(m); !strings.Contains(out, "help · esc closes") || !strings.Contains(out, "mark file viewed") {
+	if out := screen(m); !strings.Contains(out, "help · esc closes") || !strings.Contains(out, "mark the file viewed") {
 		t.Fatalf("help not shown:\n%s", out)
 	}
 	m, cmd := press(t, m, "q", "?")

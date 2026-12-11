@@ -789,6 +789,8 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case is(seq, k.Agent):
 			m.notice = "looking for agents…"
 			return m, m.listPanes(false)
+		case is(seq, k.ChangeBase) && m.pr.Number > 0:
+			return m, m.changeBase(m.pr)
 		case is(seq, k.EditPR) && m.pr.Number > 0:
 			return m, m.openModal(modalEdit, m.pr)
 		case m.host == nil || m.pr.Number > 0:
@@ -2533,7 +2535,7 @@ func (m Model) footer() string {
 		return hints(m.withEdit(m.keys.listHints()))
 	}
 	if m.pr.Number > 0 {
-		return hints(m.withEdit(append(m.keys.mainHints(), hint{desc: "actions", keys: []key.Binding{m.keys.Actions}})))
+		return hints(m.withEdit(append(m.keys.mainHints(), hint{desc: "target", keys: []key.Binding{m.keys.ChangeBase}}, hint{desc: "actions", keys: []key.Binding{m.keys.Actions}})))
 	}
 	return hints(m.withEdit(m.keys.mainHints()))
 }
