@@ -205,6 +205,7 @@ type Model struct {
 	host             review.Host
 	openReview       func(review.PullRequest) *review.Service
 	checkout         func(context.Context, review.PullRequest) error
+	localBranches    func(context.Context) ([]string, error)
 	pulls            pullsState
 	diff             *Model
 	diffGen          int
@@ -435,6 +436,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pickerMsg:
 		m.modal.applyPicker(msg)
 		return m, nil
+	case localBranchesMsg:
+		m.applyLocalBranches(msg)
+		return m, nil
 	case panesMsg:
 		return m, m.applyPanes(msg)
 	case pullsMsg:
@@ -463,13 +467,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.poll()
 	case openPRMsg:
 		return m, m.openPR(msg)
-	case targetPRMsg:
-		if msg.err != nil {
-			m.err = fmt.Errorf("find the pull request for the current branch: %w", msg.err)
-			return m, nil
-		}
-		m.err = nil
-		return m, m.changeBase(msg.pr)
 	case branchesMsg:
 		m.applyBranches(msg)
 		return m, nil
@@ -798,8 +795,8 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.listPanes(false)
 		case is(seq, k.ChangeBase) && m.pr.Number > 0:
 			return m, m.changeBase(m.pr)
-		case is(seq, k.ChangeBase) && m.host != nil:
-			return m, m.fetchTargetPR()
+		case is(seq, k.ChangeBase):
+			return m, m.changeLocalBase()
 		case is(seq, k.EditPR) && m.pr.Number > 0:
 			return m, m.openModal(modalEdit, m.pr)
 		case m.host == nil || m.pr.Number > 0:
@@ -2544,8 +2541,12 @@ func (m Model) footer() string {
 		return hints(m.withEdit(m.keys.listHints()))
 	}
 	main := m.keys.mainHints()
-	if m.host != nil {
-		main = append(main, hint{desc: "target", keys: []key.Binding{m.keys.ChangeBase}})
+	if m.localBranches != nil || m.pr.Number > 0 {
+		desc := "base"
+		if m.pr.Number > 0 {
+			desc = "target"
+		}
+		main = append(main, hint{desc: desc, keys: []key.Binding{m.keys.ChangeBase}})
 	}
 	if m.pr.Number > 0 {
 		main = append(main, hint{desc: "actions", keys: []key.Binding{m.keys.Actions}})

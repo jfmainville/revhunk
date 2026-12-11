@@ -386,7 +386,7 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "change the default agent for comments", keys: []key.Binding{k.Agent}},
 			{desc: "copy unsent comments", keys: []key.Binding{k.Copy}},
 			{desc: "open the file at the cursor in $EDITOR", keys: []key.Binding{k.OpenFile}},
-			{desc: "change the target branch of the reviewed pull request", keys: []key.Binding{k.ChangeBase}},
+			{desc: "change the Agent view's local diff base", keys: []key.Binding{k.ChangeBase}},
 			{desc: "edit the reviewed pull request", keys: []key.Binding{k.EditPR}},
 			{desc: "review the branch's pull request", keys: []key.Binding{k.OpenDiff}},
 		}},

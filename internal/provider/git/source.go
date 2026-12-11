@@ -20,6 +20,11 @@ type Source struct {
 	Base string
 }
 
+func (s Source) WithBase(base string) review.Source {
+	s.Base = base
+	return s
+}
+
 func run(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.quotePath=false"}, args...)...)
 	out, err := cmd.Output()

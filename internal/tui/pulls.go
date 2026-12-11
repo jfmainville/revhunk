@@ -111,6 +111,7 @@ const (
 	modalCreate
 	modalAgents
 	modalTarget
+	modalLocalBase
 )
 
 type modalState struct {
@@ -168,11 +169,6 @@ type openPRMsg struct {
 	err error
 }
 
-type targetPRMsg struct {
-	pr  review.PullRequest
-	err error
-}
-
 type detailMsg struct {
 	key    string
 	pr     review.PullRequest
@@ -201,6 +197,11 @@ func (m Model) WithHost(host review.Host, open func(review.PullRequest) *review.
 
 func (m Model) WithCheckout(checkout func(context.Context, review.PullRequest) error) Model {
 	m.checkout = checkout
+	return m
+}
+
+func (m Model) WithLocalBranches(branches func(context.Context) ([]string, error)) Model {
+	m.localBranches = branches
 	return m
 }
 
@@ -288,14 +289,6 @@ func (m Model) fetchBranchPR() tea.Cmd {
 	return func() tea.Msg {
 		pr, err := host.BranchPullRequest(context.Background())
 		return openPRMsg{pr: pr, err: err}
-	}
-}
-
-func (m Model) fetchTargetPR() tea.Cmd {
-	host := m.host
-	return func() tea.Msg {
-		pr, err := host.BranchPullRequest(context.Background())
-		return targetPRMsg{pr: pr, err: err}
 	}
 }
 
@@ -680,6 +673,37 @@ func (m *Model) changeBase(pr review.PullRequest) tea.Cmd {
 	return m.openModal(modalTarget, pr)
 }
 
+func (m *Model) changeLocalBase() tea.Cmd {
+	if m.svc == nil || m.localBranches == nil {
+		m.warning = "local branches are unavailable"
+		return nil
+	}
+	m.modal = modalState{
+		open:  true,
+		kind:  modalLocalBase,
+		title: "change the local diff base",
+		drops: []drop{{name: "base", choices: []string{m.base}}},
+	}
+	cmd := m.modal.setFocus(0)
+	branches := m.localBranches
+	return tea.Batch(cmd, func() tea.Msg {
+		list, err := branches(context.Background())
+		return localBranchesMsg{list: list, err: err}
+	})
+}
+
+func (m *Model) applyLocalBranches(msg localBranchesMsg) {
+	d := &m.modal
+	if !d.open || d.kind != modalLocalBase || len(d.drops) == 0 {
+		return
+	}
+	if msg.err != nil {
+		d.warning = "couldn't list local branches, " + msg.err.Error()
+		return
+	}
+	d.drops[0].choices = first(d.drops[0].value(), msg.list)
+}
+
 func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 	w := m.modalWidth(kind) - 4
 	d := modalState{open: true, kind: kind, pr: pr}
@@ -854,6 +878,11 @@ type branchesMsg struct {
 	repo, def string
 	list      []string
 	err       error
+}
+
+type localBranchesMsg struct {
+	list []string
+	err  error
 }
 
 func (m *Model) setDraft(pr review.PullRequest, draft bool) tea.Cmd {
@@ -1205,7 +1234,7 @@ func (d *modalState) field() int {
 }
 
 func (d *modalState) dropdown() bool {
-	return (d.hasArea || d.kind == modalTarget) && len(d.drops) > 0
+	return (d.hasArea || d.kind == modalTarget || d.kind == modalLocalBase) && len(d.drops) > 0
 }
 
 func (d *modalState) setFocus(i int) tea.Cmd {
@@ -1410,6 +1439,21 @@ func (m Model) saveModal() (tea.Model, tea.Cmd) {
 		}
 		notice = fmt.Sprintf("changed the target branch of #%d to %s", pr.Number, base)
 		action = func(ctx context.Context) error { return host.EditPullRequest(ctx, pr, pr.Title, pr.Body, base) }
+	case modalLocalBase:
+		base := d.drops[0].value()
+		if base == m.base {
+			m.modal = modalState{}
+			m.notice = "diff base unchanged"
+			return m, nil
+		}
+		svc, err := m.svc.WithBase(base)
+		if err != nil {
+			m.warning = err.Error()
+			return m, nil
+		}
+		m.svc, m.base, m.modal = svc, base, modalState{}
+		m.notice = "changed diff base to " + base
+		return m, m.poll()
 	case modalEdit:
 		title, description := strings.TrimSpace(d.headline.Value()), body
 		if title == "" {

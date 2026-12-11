@@ -24,7 +24,13 @@ import (
 type fakeSource struct {
 	commits []review.Commit
 	files   map[string][]review.File
+	base    string
 	err     error
+}
+
+func (f fakeSource) WithBase(base string) review.Source {
+	f.base = base
+	return f
 }
 
 func (f fakeSource) Commits(context.Context) ([]review.Commit, error) { return f.commits, f.err }

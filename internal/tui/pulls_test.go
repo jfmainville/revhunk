@@ -1326,28 +1326,34 @@ func TestTabAtFindsTheLabelUnderX(t *testing.T) {
 	}
 }
 
-func TestAgentViewCanChangeBranchPullRequestBase(t *testing.T) {
+func TestAgentViewChangesLocalDiffBase(t *testing.T) {
 	m, host := pullsModel(t)
-	host.branches = []string{"main", "release"}
+	m = m.WithLocalBranches(func(context.Context) ([]string, error) { return []string{"main", "release"}, nil })
 	m = pressRun(t, m, "1")
-	if !strings.Contains(ansi.Strip(m.footer()), "gb target") {
-		t.Fatalf("the Agent view footer should offer gb:\n%s", ansi.Strip(m.footer()))
+	if !strings.Contains(ansi.Strip(m.footer()), "gb base") {
+		t.Fatalf("the Agent view footer should offer gb for the local base:\n%s", ansi.Strip(m.footer()))
 	}
 	m = pressRun(t, m, "g", "b")
-	if !host.has("branch") || !m.modal.open || m.modal.kind != modalTarget {
-		t.Fatalf("gb should find the current branch pull request and open its target picker, calls=%q:\n%s", host.calls, screen(m))
+	if host.has("branch") || host.has("branches o/r") || !m.modal.open || m.modal.kind != modalLocalBase || !slices.Equal(m.modal.drops[0].choices, []string{"main", "release"}) {
+		t.Fatalf("gb should list local branches without looking up a pull request, calls=%q:\n%s", host.calls, screen(m))
 	}
 	m = pressRun(t, m, "enter", "j", "enter", "ctrl+s")
-	if m.tab != tabAgent || !host.has("edit o/r#7 Add login|Adds **login** support into release") || host.details["o/r#7"].Base != "release" || m.notice != "changed the target branch of #7 to release" {
-		t.Fatalf("retargeting from the Agent view should update its branch pull request, calls=%q notice=%q", host.calls, m.notice)
+	if m.tab != tabAgent || m.base != "release" || m.notice != "changed diff base to release" || slices.ContainsFunc(host.calls, func(call string) bool { return strings.HasPrefix(call, "edit ") }) {
+		t.Fatalf("changing the Agent diff base should stay local, calls=%q base=%q notice=%q", host.calls, m.base, m.notice)
 	}
 
-	missing, missingHost := pullsModel(t)
-	missing = pressRun(t, missing, "1")
-	missingHost.detailErr = errors.New("no pull requests found for branch")
-	missing = pressRun(t, missing, "g", "b")
-	if missing.modal.open || !strings.Contains(statusText(missing), "no pull requests found for branch") {
-		t.Fatalf("the Agent view should explain when its branch has no pull request:\n%s", screen(missing))
+	failed, _ := pullsModel(t)
+	failed = failed.WithLocalBranches(func(context.Context) ([]string, error) { return nil, errors.New("git unavailable") })
+	failed = pressRun(t, failed, "1", "g", "b")
+	if !failed.modal.open || failed.base != "main" || !strings.Contains(screen(failed), "couldn't list local branches, git unavailable") {
+		t.Fatalf("a local branch lookup error should keep the existing base:\n%s", screen(failed))
+	}
+
+	canceled, canceledHost := pullsModel(t)
+	canceled = canceled.WithLocalBranches(func(context.Context) ([]string, error) { return []string{"main", "release"}, nil })
+	canceled = pressRun(t, canceled, "1", "g", "b", "enter", "j", "esc", "esc")
+	if canceled.modal.open || canceled.base != "main" || slices.ContainsFunc(canceledHost.calls, func(call string) bool { return strings.HasPrefix(call, "edit ") }) {
+		t.Fatalf("canceling the local base change should do nothing, base=%q calls=%q", canceled.base, canceledHost.calls)
 	}
 }
 
