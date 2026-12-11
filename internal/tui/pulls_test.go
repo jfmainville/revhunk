@@ -65,7 +65,13 @@ func (h *fakeHost) EditPullRequest(_ context.Context, pr review.PullRequest, tit
 	if base != pr.Base {
 		call += " into " + base
 	}
-	return h.record(call)
+	if err := h.record(call); err != nil {
+		return err
+	}
+	detail := h.details[prKey(pr)]
+	detail.Title, detail.Body, detail.Base = title, body, base
+	h.details[prKey(pr)] = detail
+	return nil
 }
 
 func (h *fakeHost) SetPeople(_ context.Context, pr review.PullRequest, assignees, reviewers []string) error {
@@ -1346,22 +1352,28 @@ func TestAgentTabOpensTheBranchPullRequest(t *testing.T) {
 
 func TestReviewDiffEditsTheReviewedPullRequest(t *testing.T) {
 	m, host := pullsModel(t)
+	host.branches = []string{"main", "release"}
 	m = pressRun(t, m, "g", "d", "g", "e")
 	if !m.diff.modal.open || m.diff.modal.kind != modalEdit || m.diff.modal.headline.Value() != "Add login" || m.diff.modal.area.Value() != "Adds **login** support" {
 		t.Fatalf("ge should open the edit modal filled with the reviewed pull request:\n%s", screen(m))
 	}
-	m = pressRun(t, m, "esc", "A")
+	m = pressRun(t, m, "shift+tab", "enter", "j", "enter", "tab", "esc", "A")
 	m = typeText(t, m, " v2")
-	detail := host.details["o/r#7"]
-	detail.Title = "Add login v2"
-	host.details["o/r#7"] = detail
 	m = pressRun(t, m, "ctrl+s")
-	if !host.has("edit o/r#7 Add login v2|Adds **login** support") || m.diff.modal.open || m.diff.notice != "updated #7" || m.diff.pr.Title != "Add login v2" {
-		t.Fatalf("saving should edit on GitHub and reload the reviewed pull request, calls=%q notice=%q", host.calls, m.diff.notice)
+	if !host.has("edit o/r#7 Add login v2|Adds **login** support into release") || m.diff.modal.open || m.diff.notice != "updated #7" || m.diff.pr.Title != "Add login v2" || m.diff.pr.Base != "release" || m.diff.base != "release" {
+		t.Fatalf("saving should retarget and refresh the reviewed pull request, calls=%q notice=%q base=%q", host.calls, m.diff.notice, m.diff.base)
 	}
-	host.err = errors.New("HTTP 403: Resource not accessible")
-	if m = pressRun(t, m, "g", "e", "ctrl+s"); !strings.Contains(statusText(m), "Resource not accessible") || m.diff == nil {
-		t.Fatalf("edit failures should show in the review diff:\n%s", screen(m))
+
+	host.err = errors.New("HTTP 422: base branch not found")
+	m = pressRun(t, m, "g", "e", "shift+tab", "enter", "j", "enter", "ctrl+s")
+	if !strings.Contains(statusText(m), "base branch not found") || m.diff == nil || m.diff.pr.Base != "release" || m.diff.base != "release" {
+		t.Fatalf("failed retargeting should keep the displayed branch unchanged:\n%s", screen(m))
+	}
+
+	host.err = nil
+	m = pressRun(t, m, "g", "e", "shift+tab", "enter", "j", "esc", "esc")
+	if m.diff.modal.open || m.diff.pr.Base != "release" || m.diff.base != "release" || host.last() != "branches o/r" {
+		t.Fatalf("canceling a retarget should leave the branch unchanged, calls=%q base=%q", host.calls, m.diff.base)
 	}
 }
 
@@ -1861,7 +1873,7 @@ func TestEditModalChangesTheTargetBranch(t *testing.T) {
 	m = runAction(t, m, "edit")
 	m.applyBranches(branchesMsg{repo: "o/other", list: []string{"x"}})
 	m.applyBranches(branchesMsg{repo: "o/r", list: []string{"y"}, err: errors.New("late")})
-	if !slices.Equal(m.modal.drops[0].choices, []string{"main", "release"}) || !strings.Contains(m.modal.warning, "late") {
+	if !slices.Equal(m.modal.drops[0].choices, []string{"release", "main"}) || !strings.Contains(m.modal.warning, "late") {
 		t.Fatalf("branches of another repository should be ignored, drops=%+v", m.modal.drops)
 	}
 	undetailed, _ := pullsModel(t)

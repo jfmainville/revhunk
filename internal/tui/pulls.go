@@ -361,7 +361,7 @@ func (m *Model) applyDetail(msg detailMsg) tea.Cmd {
 		if msg.err != nil {
 			return nil
 		}
-		m.pr, m.notice = msg.pr, msg.notice
+		m.pr, m.base, m.notice = msg.pr, msg.pr.Base, msg.notice
 		return m.poll()
 	}
 	m.pulls.err = msg.err
