@@ -200,8 +200,8 @@ func (m Model) WithCheckout(checkout func(context.Context, review.PullRequest) e
 	return m
 }
 
-func (m Model) WithLocalBranches(branches func(context.Context) ([]string, error)) Model {
-	m.localBranches = branches
+func (m Model) WithDiffBranches(branches func(context.Context) ([]string, error)) Model {
+	m.diffBranches = branches
 	return m
 }
 
@@ -674,8 +674,8 @@ func (m *Model) changeBase(pr review.PullRequest) tea.Cmd {
 }
 
 func (m *Model) changeLocalBase() tea.Cmd {
-	if m.svc == nil || m.localBranches == nil {
-		m.warning = "local branches are unavailable"
+	if m.svc == nil || m.diffBranches == nil {
+		m.warning = "diff branches are unavailable"
 		return nil
 	}
 	m.modal = modalState{
@@ -685,20 +685,20 @@ func (m *Model) changeLocalBase() tea.Cmd {
 		drops: []drop{{name: "base", choices: []string{m.base}}},
 	}
 	cmd := m.modal.setFocus(0)
-	branches := m.localBranches
+	branches := m.diffBranches
 	return tea.Batch(cmd, func() tea.Msg {
 		list, err := branches(context.Background())
-		return localBranchesMsg{list: list, err: err}
+		return diffBranchesMsg{list: list, err: err}
 	})
 }
 
-func (m *Model) applyLocalBranches(msg localBranchesMsg) {
+func (m *Model) applyDiffBranches(msg diffBranchesMsg) {
 	d := &m.modal
 	if !d.open || d.kind != modalLocalBase || len(d.drops) == 0 {
 		return
 	}
 	if msg.err != nil {
-		d.warning = "couldn't list local branches, " + msg.err.Error()
+		d.warning = "couldn't list diff branches, " + msg.err.Error()
 		return
 	}
 	d.drops[0].choices = first(d.drops[0].value(), msg.list)
@@ -880,7 +880,7 @@ type branchesMsg struct {
 	err       error
 }
 
-type localBranchesMsg struct {
+type diffBranchesMsg struct {
 	list []string
 	err  error
 }

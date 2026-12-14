@@ -311,7 +311,7 @@ func TestParseDiffIgnoresDiffHeadersInsidePatchLines(t *testing.T) {
 	}
 }
 
-func TestLocalBranchesIncludesBranchesWhoseUpstreamIsGone(t *testing.T) {
+func TestDiffBranchesIncludesLocalAndRemoteBranches(t *testing.T) {
 	ctx := context.Background()
 	dir := repo(t)
 	remote := t.TempDir()
@@ -319,16 +319,36 @@ func TestLocalBranchesIncludesBranchesWhoseUpstreamIsGone(t *testing.T) {
 	git(t, dir, "remote", "add", "origin", remote)
 	git(t, dir, "push", "-q", "-u", "origin", "main", "feature")
 	git(t, dir, "branch", "local")
+	git(t, dir, "push", "-q", "origin", "main:refs/heads/remote-only")
+	git(t, dir, "fetch", "-q", "origin")
+	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	git(t, dir, "push", "-q", "origin", "--delete", "feature")
 
-	got, err := LocalBranches(ctx, dir)
+	got, err := DiffBranches(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"feature", "local", "main"} {
+	for _, want := range []string{"feature", "local", "main", "origin/main", "origin/remote-only"} {
 		if !slices.Contains(got, want) {
-			t.Fatalf("LocalBranches = %q, missing %q", got, want)
+			t.Fatalf("DiffBranches = %q, missing %q", got, want)
 		}
+	}
+	if slices.Contains(got, "origin/HEAD") {
+		t.Fatalf("DiffBranches should exclude the symbolic remote HEAD, got %q", got)
+	}
+	write(t, dir, "new.txt", "new change\n")
+	commit(t, dir, "new change")
+	source := Source{Dir: dir, Base: "origin/remote-only"}
+	commits, err := source.Commits(ctx)
+	if err != nil || len(commits) != 1 || commits[0].Subject != "new change" {
+		t.Fatalf("remote-only diff base commits = %+v, %v", commits, err)
+	}
+	files, err := source.Files(ctx, "")
+	if err != nil || len(files) != 1 || files[0].Path != "new.txt" {
+		t.Fatalf("remote-only diff base files = %+v, %v", files, err)
+	}
+	if _, err := DiffBranches(ctx, t.TempDir()); err == nil {
+		t.Fatal("DiffBranches outside a repository should fail")
 	}
 }
 

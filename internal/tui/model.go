@@ -207,7 +207,7 @@ type Model struct {
 	host             review.Host
 	openReview       func(review.PullRequest) *review.Service
 	checkout         func(context.Context, review.PullRequest) error
-	localBranches    func(context.Context) ([]string, error)
+	diffBranches     func(context.Context) ([]string, error)
 	pulls            pullsState
 	diff             *Model
 	diffGen          int
@@ -441,8 +441,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pickerMsg:
 		m.modal.applyPicker(msg)
 		return m, nil
-	case localBranchesMsg:
-		m.applyLocalBranches(msg)
+	case diffBranchesMsg:
+		m.applyDiffBranches(msg)
 		return m, nil
 	case panesMsg:
 		return m, m.applyPanes(msg)
@@ -2546,7 +2546,7 @@ func (m Model) footer() string {
 		return hints(m.withEdit(m.keys.listHints()))
 	}
 	main := m.keys.mainHints()
-	if m.localBranches != nil || m.pr.Number > 0 {
+	if m.diffBranches != nil || m.pr.Number > 0 {
 		desc := "base"
 		if m.pr.Number > 0 {
 			desc = "target"

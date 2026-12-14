@@ -156,8 +156,8 @@ func Branch(ctx context.Context, dir string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-func LocalBranches(ctx context.Context, dir string) ([]string, error) {
-	out, err := run(ctx, dir, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+func DiffBranches(ctx context.Context, dir string) ([]string, error) {
+	out, err := run(ctx, dir, "for-each-ref", "--format=%(if)%(symref)%(then)%(else)%(refname:short)%(end)", "refs/heads", "refs/remotes")
 	if err != nil {
 		return nil, err
 	}
