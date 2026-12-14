@@ -124,6 +124,7 @@ type editedMsg struct {
 }
 
 type polledMsg struct {
+	generation  uint64
 	svc         *review.Service
 	pruned      int
 	commits     []review.Commit
@@ -194,6 +195,7 @@ type Model struct {
 	shown            string
 	shownAt          time.Time
 	ticking          bool
+	baseGeneration   uint64
 	spin             int
 	width            int
 	height           int
@@ -391,6 +393,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.poll()
 	case polledMsg:
+		if msg.generation != 0 && msg.generation != m.baseGeneration {
+			return m, m.tick()
+		}
 		if msg.err != nil {
 			m.failures = min(m.failures+1, maxBackoff)
 		} else {
@@ -601,10 +606,10 @@ func (m *Model) setFiles(p parsed) {
 }
 
 func (m Model) poll() tea.Cmd {
-	svc, sha, selection, prev := m.svc, m.commitSHA(), m.commit, m.parsed()
+	svc, sha, selection, prev, generation := m.svc, m.commitSHA(), m.commit, m.parsed(), m.baseGeneration
 	return func() tea.Msg {
 		ctx := context.Background()
-		msg := polledMsg{commit: sha, selection: selection}
+		msg := polledMsg{generation: generation, commit: sha, selection: selection}
 		if svc, msg.err = svc.SyncBranch(ctx); msg.err != nil {
 			return msg
 		}

@@ -175,7 +175,7 @@ func setup(ctx context.Context, dir, base string) (tui.Model, error) {
 		return tui.Model{}, err
 	}
 	checkout := func(ctx context.Context, pr review.PullRequest) error { return git.CheckoutPullRequest(ctx, root, pr) }
-	branches := func(ctx context.Context) ([]string, error) { return git.Branches(ctx, root) }
+	branches := func(ctx context.Context) ([]string, error) { return git.LocalBranches(ctx, root) }
 	return tui.New(svc, root, base).WithHost(github.Client{}, pullRequestReview(github.Client{}, st)).WithCheckout(checkout).WithLocalBranches(branches).WithRepo(git.Repo(ctx, root)), nil
 }
 

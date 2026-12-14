@@ -1451,6 +1451,7 @@ func (m Model) saveModal() (tea.Model, tea.Cmd) {
 			m.warning = err.Error()
 			return m, nil
 		}
+		m.baseGeneration++
 		m.svc, m.base, m.modal = svc, base, modalState{}
 		m.notice = "changed diff base to " + base
 		return m, m.poll()

@@ -156,6 +156,20 @@ func Branch(ctx context.Context, dir string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
+func LocalBranches(ctx context.Context, dir string) ([]string, error) {
+	out, err := run(ctx, dir, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+	if err != nil {
+		return nil, err
+	}
+	var branches []string
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		if line != "" {
+			branches = append(branches, line)
+		}
+	}
+	return branches, nil
+}
+
 func Branches(ctx context.Context, dir string) ([]string, error) {
 	out, err := run(ctx, dir, "for-each-ref", "--format=%(refname:short) %(upstream:track,nobracket)", "refs/heads")
 	if err != nil {

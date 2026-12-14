@@ -1357,6 +1357,22 @@ func TestAgentViewChangesLocalDiffBase(t *testing.T) {
 	}
 }
 
+func TestStaleDiffPollDoesNotOverwriteNewLocalBase(t *testing.T) {
+	m, _ := loaded(t)
+	oldPoll := polledMsg{generation: m.baseGeneration, svc: m.svc, diff: m.parsed()}
+	oldSvc, err := m.svc.WithBase("release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.svc, m.base = oldSvc, "release"
+	m.baseGeneration++
+
+	m = update(t, m, oldPoll)
+	if m.base != "release" || m.svc.Branch() != "feature" {
+		t.Fatalf("stale poll should not overwrite the new base, base=%q branch=%q", m.base, m.svc.Branch())
+	}
+}
+
 func TestAgentTabOpensTheBranchPullRequest(t *testing.T) {
 	m, host := pullsModel(t)
 	if m = pressRun(t, m, "1", "g", "e"); host.has("branch") || m.modal.open {

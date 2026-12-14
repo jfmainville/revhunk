@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -307,6 +308,27 @@ func TestParseDiffIgnoresDiffHeadersInsidePatchLines(t *testing.T) {
 	files := parseDiff(out)
 	if len(files) != 1 || files[0].Path != "x_test.go" || files[0].Additions != 1 {
 		t.Fatalf("files = %+v", files)
+	}
+}
+
+func TestLocalBranchesIncludesBranchesWhoseUpstreamIsGone(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	remote := t.TempDir()
+	git(t, remote, "init", "-q", "--bare")
+	git(t, dir, "remote", "add", "origin", remote)
+	git(t, dir, "push", "-q", "-u", "origin", "main", "feature")
+	git(t, dir, "branch", "local")
+	git(t, dir, "push", "-q", "origin", "--delete", "feature")
+
+	got, err := LocalBranches(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"feature", "local", "main"} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("LocalBranches = %q, missing %q", got, want)
+		}
 	}
 }
 
