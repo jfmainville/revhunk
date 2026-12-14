@@ -65,7 +65,13 @@ func (h *fakeHost) EditPullRequest(_ context.Context, pr review.PullRequest, tit
 	if base != pr.Base {
 		call += " into " + base
 	}
-	return h.record(call)
+	if err := h.record(call); err != nil {
+		return err
+	}
+	detail := h.details[prKey(pr)]
+	detail.Title, detail.Body, detail.Base = title, body, base
+	h.details[prKey(pr)] = detail
+	return nil
 }
 
 func (h *fakeHost) SetPeople(_ context.Context, pr review.PullRequest, assignees, reviewers []string) error {
@@ -546,7 +552,7 @@ func TestActionsListEveryPullRequestAction(t *testing.T) {
 	m, _ := pullsModel(t)
 	m = pressRun(t, m, "A")
 	out := screen(m)
-	for _, want := range []string{"actions for #7", "  Edit the title and description", "ge", "  Review the diff", "gd", "  Review a pull request from its URL", "gu",
+	for _, want := range []string{"actions for #7", "  Change the target branch", "gb", "  Edit the title and description", "ge", "  Review the diff", "gd", "  Review a pull request from its URL", "gu",
 		"  Comment", "  Submit a review", "  Merge", "  Close without merging", "  Mark as ready for review", "  Convert to draft", "  Assignees", "  Reviewers", "  Labels", "⏎ run  esc list"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the actions should list %q:\n%s", want, out)
@@ -1085,7 +1091,7 @@ func TestPullsHelpAndQuit(t *testing.T) {
 	m, _ := pullsModel(t)
 	m = pressRun(t, m, "?")
 	out := screen(m)
-	for _, want := range []string{"pull requests", "gd", "review the diff with GitHub comments", "1 2", "Agent / Pull Request tab"} {
+	for _, want := range []string{"pull requests", "gb", "gd", "review the diff with GitHub comments", "1", "2", "open the Pull Request tab"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help missing %q", want)
 		}
@@ -1320,6 +1326,59 @@ func TestTabAtFindsTheLabelUnderX(t *testing.T) {
 	}
 }
 
+func TestAgentViewChangesLocalDiffBase(t *testing.T) {
+	m, host := pullsModel(t)
+	m = m.WithDiffBranches(func(context.Context) ([]string, error) { return []string{"main", "release", "origin/remote-only"}, nil })
+	m = pressRun(t, m, "1")
+	if !strings.Contains(ansi.Strip(m.footer()), "gb base") {
+		t.Fatalf("the Agent view footer should offer gb for the local base:\n%s", ansi.Strip(m.footer()))
+	}
+	m = pressRun(t, m, "g", "b")
+	if host.has("branch") || host.has("branches o/r") || !m.modal.open || m.modal.kind != modalLocalBase || !m.modal.drops[0].searchable || !slices.Equal(m.modal.drops[0].choices, []string{"main", "release", "origin/remote-only"}) {
+		t.Fatalf("gb should list local and remote branches without looking up a pull request, calls=%q:\n%s", host.calls, screen(m))
+	}
+	m = pressRun(t, m, "enter", "/")
+	m = typeText(t, m, "remote-only")
+	popup := ansi.Strip(m.dropdownList())
+	if !strings.Contains(popup, "origin/remote-only") || strings.Contains(popup, "main") || strings.Contains(popup, "release") {
+		t.Fatalf("the Agent branch dropdown should filter local and remote choices:\n%s", popup)
+	}
+	m = pressRun(t, m, "enter", "ctrl+s")
+	if m.tab != tabAgent || m.base != "origin/remote-only" || m.notice != "changed diff base to origin/remote-only" || slices.ContainsFunc(host.calls, func(call string) bool { return strings.HasPrefix(call, "edit ") }) {
+		t.Fatalf("changing the Agent diff base should stay local, calls=%q base=%q notice=%q", host.calls, m.base, m.notice)
+	}
+
+	failed, _ := pullsModel(t)
+	failed = failed.WithDiffBranches(func(context.Context) ([]string, error) { return nil, errors.New("git unavailable") })
+	failed = pressRun(t, failed, "1", "g", "b")
+	if !failed.modal.open || failed.base != "main" || !strings.Contains(screen(failed), "couldn't list diff branches, git unavailable") {
+		t.Fatalf("a local branch lookup error should keep the existing base:\n%s", screen(failed))
+	}
+
+	canceled, canceledHost := pullsModel(t)
+	canceled = canceled.WithDiffBranches(func(context.Context) ([]string, error) { return []string{"main", "release"}, nil })
+	canceled = pressRun(t, canceled, "1", "g", "b", "enter", "j", "esc", "esc")
+	if canceled.modal.open || canceled.base != "main" || slices.ContainsFunc(canceledHost.calls, func(call string) bool { return strings.HasPrefix(call, "edit ") }) {
+		t.Fatalf("canceling the local base change should do nothing, base=%q calls=%q", canceled.base, canceledHost.calls)
+	}
+}
+
+func TestStaleDiffPollDoesNotOverwriteNewLocalBase(t *testing.T) {
+	m, _ := loaded(t)
+	oldPoll := polledMsg{generation: m.baseGeneration, svc: m.svc, diff: m.parsed()}
+	oldSvc, err := m.svc.WithBase("release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.svc, m.base = oldSvc, "release"
+	m.baseGeneration++
+
+	m = update(t, m, oldPoll)
+	if m.base != "release" || m.svc.Branch() != "feature" {
+		t.Fatalf("stale poll should not overwrite the new base, base=%q branch=%q", m.base, m.svc.Branch())
+	}
+}
+
 func TestAgentTabOpensTheBranchPullRequest(t *testing.T) {
 	m, host := pullsModel(t)
 	if m = pressRun(t, m, "1", "g", "e"); host.has("branch") || m.modal.open {
@@ -1346,22 +1405,32 @@ func TestAgentTabOpensTheBranchPullRequest(t *testing.T) {
 
 func TestReviewDiffEditsTheReviewedPullRequest(t *testing.T) {
 	m, host := pullsModel(t)
-	m = pressRun(t, m, "g", "d", "g", "e")
+	host.branches = []string{"main", "release"}
+	m = pressRun(t, m, "g", "d", "g", "b")
+	if !m.diff.modal.open || m.diff.modal.kind != modalTarget {
+		t.Fatalf("gb in the review diff should open the target branch picker:\n%s", screen(m))
+	}
+	m = pressRun(t, m, "esc", "g", "e")
 	if !m.diff.modal.open || m.diff.modal.kind != modalEdit || m.diff.modal.headline.Value() != "Add login" || m.diff.modal.area.Value() != "Adds **login** support" {
 		t.Fatalf("ge should open the edit modal filled with the reviewed pull request:\n%s", screen(m))
 	}
-	m = pressRun(t, m, "esc", "A")
+	m = pressRun(t, m, "shift+tab", "enter", "j", "enter", "tab", "esc", "A")
 	m = typeText(t, m, " v2")
-	detail := host.details["o/r#7"]
-	detail.Title = "Add login v2"
-	host.details["o/r#7"] = detail
 	m = pressRun(t, m, "ctrl+s")
-	if !host.has("edit o/r#7 Add login v2|Adds **login** support") || m.diff.modal.open || m.diff.notice != "updated #7" || m.diff.pr.Title != "Add login v2" {
-		t.Fatalf("saving should edit on GitHub and reload the reviewed pull request, calls=%q notice=%q", host.calls, m.diff.notice)
+	if !host.has("edit o/r#7 Add login v2|Adds **login** support into release") || m.diff.modal.open || m.diff.notice != "updated #7" || m.diff.pr.Title != "Add login v2" || m.diff.pr.Base != "release" || m.diff.base != "release" {
+		t.Fatalf("saving should retarget and refresh the reviewed pull request, calls=%q notice=%q base=%q", host.calls, m.diff.notice, m.diff.base)
 	}
-	host.err = errors.New("HTTP 403: Resource not accessible")
-	if m = pressRun(t, m, "g", "e", "ctrl+s"); !strings.Contains(statusText(m), "Resource not accessible") || m.diff == nil {
-		t.Fatalf("edit failures should show in the review diff:\n%s", screen(m))
+
+	host.err = errors.New("HTTP 422: base branch not found")
+	m = pressRun(t, m, "g", "e", "shift+tab", "enter", "j", "enter", "ctrl+s")
+	if !strings.Contains(statusText(m), "base branch not found") || m.diff == nil || m.diff.pr.Base != "release" || m.diff.base != "release" {
+		t.Fatalf("failed retargeting should keep the displayed branch unchanged:\n%s", screen(m))
+	}
+
+	host.err = nil
+	m = pressRun(t, m, "g", "e", "shift+tab", "enter", "j", "esc", "esc")
+	if m.diff.modal.open || m.diff.pr.Base != "release" || m.diff.base != "release" || host.last() != "branches o/r" {
+		t.Fatalf("canceling a retarget should leave the branch unchanged, calls=%q base=%q", host.calls, m.diff.base)
 	}
 }
 
@@ -1783,7 +1852,7 @@ func TestCreatePullRequestFromTheActions(t *testing.T) {
 	if !host.has("branches ") || !m.modal.open || m.modal.kind != modalCreate || !m.modal.onHeadline() || m.modal.mode() != "insert" || m.View().Cursor == nil || m.View().Cursor.Shape != tea.CursorBar {
 		t.Fatalf("create should open the title in insert mode with a bar cursor, calls=%q", host.calls)
 	}
-	if !slices.Equal(m.modal.drops[0].choices, []string{"feature", "main", "login", "release"}) || !slices.Equal(m.modal.drops[1].choices, []string{"main", "feature", "login", "release"}) {
+	if !m.modal.drops[0].searchable || !m.modal.drops[1].searchable || !slices.Equal(m.modal.drops[0].choices, []string{"feature", "main", "login", "release"}) || !slices.Equal(m.modal.drops[1].choices, []string{"main", "feature", "login", "release"}) {
 		t.Fatalf("the current branch and the default branch should come first, drops=%+v", m.modal.drops)
 	}
 	if !strings.Contains(out, "branch      feature") || !strings.Contains(out, "into        main") || !strings.Contains(out, "title") || !strings.Contains(out, "description") {
@@ -1834,11 +1903,52 @@ func TestCreatePullRequestFromTheActions(t *testing.T) {
 	}
 }
 
+func TestChangeBaseShortcutOnPullRequestList(t *testing.T) {
+	m, host := pullsModel(t)
+	host.branches = []string{"main", "release"}
+	m = pressRun(t, m, "g", "b")
+	if !m.modal.open || m.modal.kind != modalTarget || m.modal.title != "change target branch of #7" || !m.modal.drops[0].searchable || !slices.Equal(m.modal.drops[0].choices, []string{"main", "release"}) {
+		t.Fatalf("gb should open the target branch picker, calls=%q:\n%s", host.calls, screen(m))
+	}
+	m = pressRun(t, m, "enter", "/")
+	m = typeText(t, m, "missing")
+	if popup := ansi.Strip(m.dropdownList()); !strings.Contains(popup, "no branches match") {
+		t.Fatalf("an unmatched branch search should be clear:\n%s", popup)
+	}
+	if m = pressRun(t, m, "ctrl+s"); !m.modal.open || m.warning != "no branches match" {
+		t.Fatal("saving an unmatched branch search should not select a hidden branch")
+	}
+	for range len("missing") {
+		m = pressRun(t, m, "backspace")
+	}
+	m = typeText(t, m, "release")
+	popup := ansi.Strip(m.dropdownList())
+	if !strings.Contains(popup, "release") || strings.Contains(popup, "main") {
+		t.Fatalf("the pull request branch dropdown should filter GitHub branches:\n%s", popup)
+	}
+	m = pressRun(t, m, "enter", "ctrl+s")
+	if !host.has("edit o/r#7 Add login|Adds **login** support into release") || m.pulls.details["o/r#7"].Base != "release" || m.notice != "changed the target branch of #7 to release" {
+		t.Fatalf("saving should change the target branch and refresh the pull request, calls=%q notice=%q", host.calls, m.notice)
+	}
+
+	host.err = errors.New("HTTP 422: base branch not found")
+	m = pressRun(t, m, "g", "b", "enter", "j", "enter", "ctrl+s")
+	if !strings.Contains(statusText(m), "base branch not found") || m.pulls.details["o/r#7"].Base != "release" {
+		t.Fatalf("a rejected change should leave the target unchanged:\n%s", screen(m))
+	}
+
+	host.err = nil
+	m = pressRun(t, m, "g", "b", "enter", "j", "esc", "esc")
+	if m.modal.open || m.pulls.details["o/r#7"].Base != "release" || host.last() != "branches o/r" {
+		t.Fatalf("canceling should leave the target unchanged, calls=%q", host.calls)
+	}
+}
+
 func TestEditModalChangesTheTargetBranch(t *testing.T) {
 	m, host := pullsModel(t)
 	host.branches = []string{"main", "release"}
 	m = runAction(t, m, "edit")
-	if !host.has("branches o/r") || !m.modal.onHeadline() || !slices.Equal(m.modal.drops[0].choices, []string{"main", "release"}) || !strings.Contains(screen(m), "into        main") {
+	if !host.has("branches o/r") || !m.modal.onHeadline() || !m.modal.drops[0].searchable || !slices.Equal(m.modal.drops[0].choices, []string{"main", "release"}) || !strings.Contains(screen(m), "into        main") {
 		t.Fatalf("edit should start on the text with the current base first, calls=%q:\n%s", host.calls, screen(m))
 	}
 	m = pressRun(t, m, "ctrl+s")
@@ -1861,7 +1971,7 @@ func TestEditModalChangesTheTargetBranch(t *testing.T) {
 	m = runAction(t, m, "edit")
 	m.applyBranches(branchesMsg{repo: "o/other", list: []string{"x"}})
 	m.applyBranches(branchesMsg{repo: "o/r", list: []string{"y"}, err: errors.New("late")})
-	if !slices.Equal(m.modal.drops[0].choices, []string{"main", "release"}) || !strings.Contains(m.modal.warning, "late") {
+	if !slices.Equal(m.modal.drops[0].choices, []string{"release", "main"}) || !strings.Contains(m.modal.warning, "late") {
 		t.Fatalf("branches of another repository should be ignored, drops=%+v", m.modal.drops)
 	}
 	undetailed, _ := pullsModel(t)
@@ -2196,9 +2306,12 @@ func TestOpenDropdownOverlaysTheModal(t *testing.T) {
 			t.Fatalf("%q moved from row %d to %d when the dropdown opened", label, before, after)
 		}
 	}
+	if !strings.Contains(open[row+2], "/ press / to filter") {
+		t.Fatalf("the open branch dropdown should show its search prompt, row = %q", open[row+2])
+	}
 	col := strings.Index(open[row], "feature")
 	for i, want := range []string{" feature", "  main", "  login", "  release"} {
-		got := open[row+2+i]
+		got := open[row+3+i]
 		if !strings.Contains(got, want) || ansi.StringWidth(got[:strings.Index(got, want)]) != ansi.StringWidth(open[row][:col]) {
 			t.Fatalf("the list should open under the dropdown, row %d = %q", i, got)
 		}

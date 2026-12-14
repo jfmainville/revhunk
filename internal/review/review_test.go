@@ -31,6 +31,21 @@ func (f *fakeSource) UncommittedFiles(context.Context) ([]review.File, error) {
 	return f.files["uncommitted"], f.err
 }
 
+type configurableSource struct {
+	*fakeSource
+	base string
+}
+
+func (s *configurableSource) Commits(context.Context) ([]review.Commit, error) {
+	return []review.Commit{{Subject: s.base}}, nil
+}
+
+func (s *configurableSource) WithBase(base string) review.Source {
+	next := *s
+	next.base = base
+	return &next
+}
+
 type failingStore struct {
 	viewedErr, setErr error
 }
@@ -72,6 +87,29 @@ func newStore(t *testing.T) *store.JSON {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func TestServiceWithBase(t *testing.T) {
+	source := &configurableSource{fakeSource: &fakeSource{}, base: "main"}
+	original := review.NewService(source, newStore(t), nil, "feature")
+	changed, err := original.WithBase("release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalCommits, err := original.Commits(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedCommits, err := changed.Commits(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if originalCommits[0].Subject != "main" || changedCommits[0].Subject != "release" || original.Branch() != changed.Branch() {
+		t.Fatalf("WithBase should return a service using the new base without changing the original, original=%+v changed=%+v", originalCommits, changedCommits)
+	}
+	if _, err := review.NewService(&fakeSource{}, newStore(t), nil, "feature").WithBase("release"); err == nil {
+		t.Fatal("WithBase should fail when the source cannot change its base")
+	}
 }
 
 func TestCommitShort(t *testing.T) {

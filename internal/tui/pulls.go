@@ -110,6 +110,8 @@ const (
 	modalClose
 	modalCreate
 	modalAgents
+	modalTarget
+	modalLocalBase
 )
 
 type modalState struct {
@@ -141,13 +143,47 @@ type modalState struct {
 }
 
 type drop struct {
-	name    string
-	choices []string
-	choice  int
+	name       string
+	choices    []string
+	choice     int
+	searchable bool
+	filtering  bool
+	query      string
 }
 
 func (d drop) value() string {
 	return d.choices[d.choice]
+}
+
+func (d drop) matches() []int {
+	var matches []int
+	query := strings.ToLower(d.query)
+	for i, choice := range d.choices {
+		if strings.Contains(strings.ToLower(choice), query) {
+			matches = append(matches, i)
+		}
+	}
+	return matches
+}
+
+func (d *drop) normalizeChoice() {
+	matches := d.matches()
+	if len(matches) > 0 && !slices.Contains(matches, d.choice) {
+		d.choice = matches[0]
+	}
+}
+
+func (d *drop) move(delta int) {
+	matches := d.matches()
+	if len(matches) == 0 {
+		return
+	}
+	current := slices.Index(matches, d.choice)
+	if current < 0 {
+		current = 0
+	}
+	current = min(max(current+delta, 0), len(matches)-1)
+	d.choice = matches[current]
 }
 
 type pickerMsg struct {
@@ -195,6 +231,11 @@ func (m Model) WithHost(host review.Host, open func(review.PullRequest) *review.
 
 func (m Model) WithCheckout(checkout func(context.Context, review.PullRequest) error) Model {
 	m.checkout = checkout
+	return m
+}
+
+func (m Model) WithDiffBranches(branches func(context.Context) ([]string, error)) Model {
+	m.diffBranches = branches
 	return m
 }
 
@@ -361,7 +402,7 @@ func (m *Model) applyDetail(msg detailMsg) tea.Cmd {
 		if msg.err != nil {
 			return nil
 		}
-		m.pr, m.notice = msg.pr, msg.notice
+		m.pr, m.base, m.notice = msg.pr, msg.pr.Base, msg.notice
 		return m.poll()
 	}
 	m.pulls.err = msg.err
@@ -473,7 +514,9 @@ func (m Model) updatePullsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.pulls.sidebar = false
 		case is(seq, k.WindowRight):
 			m.pulls.sidebar = true
-		case is(seq, k.EditPR):
+		case is(seq, k.ChangeBase) && ok:
+			return m, m.changeBase(pr)
+		case is(seq, k.EditPR) && ok:
 			return m, m.openModal(modalEdit, pr)
 		case is(seq, k.OpenDiff):
 			return m, m.openDiff(pr)
@@ -656,6 +699,45 @@ func (m Model) modalWidth(kind modalKind) int {
 
 const gutter = 13
 
+func (m *Model) changeBase(pr review.PullRequest) tea.Cmd {
+	if pr.Base == "" {
+		m.warning = fmt.Sprintf("wait for #%d to load before changing its target branch", pr.Number)
+		return nil
+	}
+	return m.openModal(modalTarget, pr)
+}
+
+func (m *Model) changeLocalBase() tea.Cmd {
+	if m.svc == nil || m.diffBranches == nil {
+		m.warning = "diff branches are unavailable"
+		return nil
+	}
+	m.modal = modalState{
+		open:  true,
+		kind:  modalLocalBase,
+		title: "change the local diff base",
+		drops: []drop{{name: "base", choices: []string{m.base}, searchable: true}},
+	}
+	cmd := m.modal.setFocus(0)
+	branches := m.diffBranches
+	return tea.Batch(cmd, func() tea.Msg {
+		list, err := branches(context.Background())
+		return diffBranchesMsg{list: list, err: err}
+	})
+}
+
+func (m *Model) applyDiffBranches(msg diffBranchesMsg) {
+	d := &m.modal
+	if !d.open || d.kind != modalLocalBase || len(d.drops) == 0 {
+		return
+	}
+	if msg.err != nil {
+		d.warning = "couldn't list diff branches, " + msg.err.Error()
+		return
+	}
+	d.drops[0].choices = first(d.drops[0].value(), msg.list)
+}
+
 func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 	w := m.modalWidth(kind) - 4
 	d := modalState{open: true, kind: kind, pr: pr}
@@ -663,6 +745,9 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 	switch kind {
 	case modalEdit:
 		d.title, d.hasArea, d.titled = fmt.Sprintf("edit #%d", pr.Number), true, true
+	case modalTarget:
+		d.title = fmt.Sprintf("change target branch of #%d", pr.Number)
+		d.drops = []drop{{name: "into", choices: []string{pr.Base}, searchable: true}}
 	case modalAssignees, modalReviewers, modalLabels:
 		d.title, d.picked = fmt.Sprintf("assignees of #%d", pr.Number), slices.Clone(pr.Assignees)
 		switch kind {
@@ -704,7 +789,7 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 		if m.svc != nil {
 			current = m.svc.Branch()
 		}
-		d.drops = []drop{{name: "branch", choices: []string{current}}, {name: "into", choices: []string{""}}}
+		d.drops = []drop{{name: "branch", choices: []string{current}, searchable: true}, {name: "into", choices: []string{""}, searchable: true}}
 	case modalActions:
 		d.title, d.labels = "actions", []string{"search"}
 		if pr.Number > 0 {
@@ -741,7 +826,7 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 			d.headline.MoveToBegin()
 			d.area.MoveToBegin()
 			if pr.Base != "" {
-				d.drops = []drop{{name: "into", choices: []string{pr.Base}}}
+				d.drops = []drop{{name: "into", choices: []string{pr.Base}, searchable: true}}
 			}
 		}
 	}
@@ -751,7 +836,7 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 		focus = len(d.drops)
 	}
 	cmd := m.modal.setFocus(focus)
-	if len(d.drops) > 0 && (kind == modalEdit || kind == modalCreate) {
+	if len(d.drops) > 0 && (kind == modalEdit || kind == modalCreate || kind == modalTarget) {
 		host, repo := m.host, pr.Repo
 		cmd = tea.Batch(cmd, func() tea.Msg {
 			list, def, err := host.Branches(context.Background(), repo)
@@ -786,7 +871,10 @@ func (m Model) actions() []action {
 	k := m.keys
 	var list []action
 	if m.modal.pr.Number > 0 {
-		list = append(list, action{iconPencil, "Edit the title and description", k.EditPR, modal(modalEdit)})
+		list = append(list,
+			action{iconBranch, "Change the target branch", k.ChangeBase, func(m *Model, pr review.PullRequest) tea.Cmd { return m.changeBase(pr) }},
+			action{iconPencil, "Edit the title and description", k.EditPR, modal(modalEdit)},
+		)
 		if m.pr.Number == 0 {
 			list = append(list, action{iconDiff, "Review the diff", k.OpenDiff, func(m *Model, pr review.PullRequest) tea.Cmd { return m.openDiff(pr) }})
 		}
@@ -824,6 +912,11 @@ type branchesMsg struct {
 	repo, def string
 	list      []string
 	err       error
+}
+
+type diffBranchesMsg struct {
+	list []string
+	err  error
 }
 
 func (m *Model) setDraft(pr review.PullRequest, draft bool) tea.Cmd {
@@ -867,7 +960,7 @@ func first(value string, list []string) []string {
 
 func (m *Model) applyBranches(msg branchesMsg) {
 	d := &m.modal
-	if !d.open || (d.kind != modalEdit && d.kind != modalCreate) || d.pr.Repo != msg.repo || len(d.drops) == 0 {
+	if !d.open || (d.kind != modalEdit && d.kind != modalCreate && d.kind != modalTarget) || d.pr.Repo != msg.repo || len(d.drops) == 0 {
 		return
 	}
 	if msg.err != nil {
@@ -1018,6 +1111,9 @@ const dropdownRows = 8
 
 func (d drop) width() int {
 	width := len("default branch") + 4
+	if d.searchable {
+		width = max(width, len("/ press / to filter")+4)
+	}
 	for _, c := range d.choices {
 		width = max(width, len(c)+4)
 	}
@@ -1052,13 +1148,26 @@ func (m Model) dropdownList() string {
 	}
 	dr := d.drops[d.focus]
 	var items []string
-	top := max(dr.choice-dropdownRows+1, 0)
-	for i, c := range dr.choices[top:min(top+dropdownRows, len(dr.choices))] {
+	if dr.searchable {
+		search := "/ press / to filter"
+		if dr.filtering {
+			search = "/ " + dr.query + "▏"
+		}
+		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", dr.width(), search)))
+	}
+	matches := dr.matches()
+	choice := slices.Index(matches, dr.choice)
+	top := max(choice-dropdownRows+1, 0)
+	visible := matches[top:min(top+dropdownRows, len(matches))]
+	if len(visible) == 0 {
+		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", dr.width(), "no branches match")))
+	}
+	for _, index := range visible {
 		style, mark := lipgloss.NewStyle().Foreground(colorForeground).Background(colorPanel), "  "
-		if i+top == dr.choice {
+		if index == dr.choice {
 			style, mark = lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorPrimary), iconCollapsed+" "
 		}
-		items = append(items, style.Render(fmt.Sprintf("%-*s", dr.width(), mark+c)))
+		items = append(items, style.Render(fmt.Sprintf("%-*s", dr.width(), mark+dr.choices[index])))
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorPrimary).BorderBackground(colorPanel).Render(strings.Join(items, "\n"))
 }
@@ -1073,7 +1182,14 @@ func (m Model) modalHints() []hint {
 	case modalAgents:
 		return m.keys.agentHints()
 	}
-	return m.keys.modalHints(m.modal.parts() > 1, len(m.modal.drops) > 0, m.modal.mode())
+	hints := m.keys.modalHints(m.modal.parts() > 1, len(m.modal.drops) > 0, m.modal.mode())
+	if m.modal.expanded && m.modal.onChoices() && m.modal.drops[m.modal.focus].searchable {
+		hints = append(hints, hint{desc: "filter branches", keys: []key.Binding{m.keys.Search}})
+		if m.modal.drops[m.modal.focus].filtering {
+			hints = append(hints, hint{desc: "delete filter character", keys: []key.Binding{m.keys.DeleteChar}})
+		}
+	}
+	return hints
 }
 
 func reviewerLogins(pr review.PullRequest) []string {
@@ -1175,7 +1291,7 @@ func (d *modalState) field() int {
 }
 
 func (d *modalState) dropdown() bool {
-	return d.hasArea && len(d.drops) > 0
+	return (d.hasArea || d.kind == modalTarget || d.kind == modalLocalBase) && len(d.drops) > 0
 }
 
 func (d *modalState) setFocus(i int) tea.Cmd {
@@ -1228,6 +1344,10 @@ func (m Model) updateModal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			d.vimState.reset()
 			d.vimState.normal = true
 		}
+	case is(key, k.Cancel) && d.expanded && d.onChoices() && d.drops[d.focus].searchable && d.drops[d.focus].filtering:
+		dr := &d.drops[d.focus]
+		dr.filtering, dr.query = false, ""
+		dr.normalizeChoice()
 	case is(key, k.Cancel) && d.expanded:
 		d.expanded = false
 	case is(key, k.Cancel) && !d.normal && (d.kind == modalActions || d.picker()):
@@ -1252,12 +1372,23 @@ func (m Model) updateModal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		switch {
 		case d.dropdown() && !d.expanded && (opens || is(key, k.Down) || is(key, k.Up)):
 			d.expanded = true
+		case d.dropdown() && d.expanded && dr.searchable && is(key, k.Search) && !dr.filtering:
+			dr.filtering = true
+			dr.query = ""
+			dr.normalizeChoice()
 		case d.dropdown() && opens:
 			d.expanded = false
-		case is(key, k.Down):
-			dr.choice = min(dr.choice+1, len(dr.choices)-1)
-		case is(key, k.Up):
-			dr.choice = max(dr.choice-1, 0)
+		case d.dropdown() && d.expanded && dr.searchable && dr.filtering && is(key, k.DeleteChar):
+			query := []rune(dr.query)
+			dr.query = string(query[:max(len(query)-1, 0)])
+			dr.normalizeChoice()
+		case is(key, k.Down) && (!dr.filtering || msg.Text == ""):
+			dr.move(1)
+		case is(key, k.Up) && (!dr.filtering || msg.Text == ""):
+			dr.move(-1)
+		case d.dropdown() && d.expanded && dr.searchable && dr.filtering && msg.Text != "":
+			dr.query += msg.Text
+			dr.normalizeChoice()
 		}
 		if d.kind == modalMerge && dr.choice != picked {
 			d.fillMerge()
@@ -1346,6 +1477,12 @@ func quote(n review.Note) string {
 
 func (m Model) saveModal() (tea.Model, tea.Cmd) {
 	d, host := m.modal, m.host
+	for _, dr := range d.drops {
+		if dr.searchable && len(dr.matches()) == 0 {
+			m.warning = "no branches match"
+			return m, nil
+		}
+	}
 	body := strings.TrimSpace(d.area.Value())
 	if d.hasArea && body == "" && !d.titled && d.kind != modalSubmit && d.kind != modalClose {
 		m.warning = "write something before saving"
@@ -1371,6 +1508,31 @@ func (m Model) saveModal() (tea.Model, tea.Cmd) {
 		}
 		m.modal = modalState{}
 		return m, m.fetchPR(repo, number)
+	case modalTarget:
+		base := d.drops[0].value()
+		if base == pr.Base {
+			m.modal = modalState{}
+			m.notice = "target branch unchanged"
+			return m, nil
+		}
+		notice = fmt.Sprintf("changed the target branch of #%d to %s", pr.Number, base)
+		action = func(ctx context.Context) error { return host.EditPullRequest(ctx, pr, pr.Title, pr.Body, base) }
+	case modalLocalBase:
+		base := d.drops[0].value()
+		if base == m.base {
+			m.modal = modalState{}
+			m.notice = "diff base unchanged"
+			return m, nil
+		}
+		svc, err := m.svc.WithBase(base)
+		if err != nil {
+			m.warning = err.Error()
+			return m, nil
+		}
+		m.baseGeneration++
+		m.svc, m.base, m.modal = svc, base, modalState{}
+		m.notice = "changed diff base to " + base
+		return m, m.poll()
 	case modalEdit:
 		title, description := strings.TrimSpace(d.headline.Value()), body
 		if title == "" {

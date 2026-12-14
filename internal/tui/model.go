@@ -124,6 +124,7 @@ type editedMsg struct {
 }
 
 type polledMsg struct {
+	generation  uint64
 	svc         *review.Service
 	pruned      int
 	commits     []review.Commit
@@ -194,6 +195,7 @@ type Model struct {
 	shown            string
 	shownAt          time.Time
 	ticking          bool
+	baseGeneration   uint64
 	spin             int
 	width            int
 	height           int
@@ -205,6 +207,7 @@ type Model struct {
 	host             review.Host
 	openReview       func(review.PullRequest) *review.Service
 	checkout         func(context.Context, review.PullRequest) error
+	diffBranches     func(context.Context) ([]string, error)
 	pulls            pullsState
 	diff             *Model
 	diffGen          int
@@ -390,6 +393,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.poll()
 	case polledMsg:
+		if msg.generation != 0 && msg.generation != m.baseGeneration {
+			return m, m.tick()
+		}
 		if msg.err != nil {
 			m.failures = min(m.failures+1, maxBackoff)
 		} else {
@@ -434,6 +440,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case pickerMsg:
 		m.modal.applyPicker(msg)
+		return m, nil
+	case diffBranchesMsg:
+		m.applyDiffBranches(msg)
 		return m, nil
 	case panesMsg:
 		return m, m.applyPanes(msg)
@@ -597,10 +606,10 @@ func (m *Model) setFiles(p parsed) {
 }
 
 func (m Model) poll() tea.Cmd {
-	svc, sha, selection, prev := m.svc, m.commitSHA(), m.commit, m.parsed()
+	svc, sha, selection, prev, generation := m.svc, m.commitSHA(), m.commit, m.parsed(), m.baseGeneration
 	return func() tea.Msg {
 		ctx := context.Background()
-		msg := polledMsg{commit: sha, selection: selection}
+		msg := polledMsg{generation: generation, commit: sha, selection: selection}
 		if svc, msg.err = svc.SyncBranch(ctx); msg.err != nil {
 			return msg
 		}
@@ -789,6 +798,10 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case is(seq, k.Agent):
 			m.notice = "looking for agents…"
 			return m, m.listPanes(false)
+		case is(seq, k.ChangeBase) && m.pr.Number > 0:
+			return m, m.changeBase(m.pr)
+		case is(seq, k.ChangeBase):
+			return m, m.changeLocalBase()
 		case is(seq, k.EditPR) && m.pr.Number > 0:
 			return m, m.openModal(modalEdit, m.pr)
 		case m.host == nil || m.pr.Number > 0:
@@ -2532,10 +2545,18 @@ func (m Model) footer() string {
 	case m.focus == focusComments:
 		return hints(m.withEdit(m.keys.listHints()))
 	}
-	if m.pr.Number > 0 {
-		return hints(m.withEdit(append(m.keys.mainHints(), hint{desc: "actions", keys: []key.Binding{m.keys.Actions}})))
+	main := m.keys.mainHints()
+	if m.diffBranches != nil || m.pr.Number > 0 {
+		desc := "base"
+		if m.pr.Number > 0 {
+			desc = "target"
+		}
+		main = append(main, hint{desc: desc, keys: []key.Binding{m.keys.ChangeBase}})
 	}
-	return hints(m.withEdit(m.keys.mainHints()))
+	if m.pr.Number > 0 {
+		main = append(main, hint{desc: "actions", keys: []key.Binding{m.keys.Actions}})
+	}
+	return hints(m.withEdit(main))
 }
 
 func (m Model) helpLines() []string {
