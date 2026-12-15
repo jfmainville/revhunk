@@ -25,17 +25,25 @@ type Client struct {
 }
 
 type session struct {
-	ID       string `json:"id"`
-	ParentID string `json:"parentID"`
-	Title    string `json:"title"`
-	Agent    string `json:"agent"`
-	Location struct {
+	ID        string                     `json:"id"`
+	ParentID  string                     `json:"parentID"`
+	ProjectID string                     `json:"projectID"`
+	Title     string                     `json:"title"`
+	Agent     string                     `json:"agent"`
+	Metadata  map[string]json.RawMessage `json:"metadata"`
+	Location  struct {
 		Directory string `json:"directory"`
 	} `json:"location"`
 }
 
 func (s session) value() harness.Session {
-	return harness.Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, Agent: s.Agent, Directory: s.Location.Directory}
+	var metadata struct {
+		Ref string `json:"ref"`
+	}
+	if err := json.Unmarshal(s.Metadata["revhunk"], &metadata); err != nil {
+		metadata.Ref = ""
+	}
+	return harness.Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, Agent: s.Agent, Directory: s.Location.Directory, Ref: metadata.Ref}
 }
 
 func (c Client) request(ctx context.Context, method, path string, body any, result any) error {
@@ -121,6 +129,33 @@ func (c Client) Sessions(ctx context.Context, dir string) ([]harness.Session, er
 	if !validDirectory(dir) {
 		return nil, errors.New("worktree directory must be a clean absolute path")
 	}
+	query := url.Values{"directory": {dir}, "archived": {"false"}, "limit": {"100"}}
+	return c.listSessions(ctx, query, func(s session) bool { return s.Location.Directory == dir })
+}
+
+func (c Client) ProjectSessions(ctx context.Context, dir string) ([]harness.Session, error) {
+	if !validDirectory(dir) {
+		return nil, errors.New("worktree directory must be a clean absolute path")
+	}
+	query := url.Values{"location[directory]": {dir}}
+	var location struct {
+		Directory string `json:"directory"`
+		Project   struct {
+			ID string `json:"id"`
+		} `json:"project"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/api/location?"+query.Encode(), nil, &location); err != nil {
+		return nil, err
+	}
+	if location.Directory != dir || location.Project.ID == "" {
+		return nil, errors.New("OpenCode returned an unexpected project location")
+	}
+	project := location.Project.ID
+	query = url.Values{"project": {project}, "archived": {"false"}, "limit": {"100"}}
+	return c.listSessions(ctx, query, func(s session) bool { return s.ProjectID == project && validDirectory(s.Location.Directory) })
+}
+
+func (c Client) listSessions(ctx context.Context, initial url.Values, accept func(session) bool) ([]harness.Session, error) {
 	var active struct {
 		Data map[string]json.RawMessage `json:"data"`
 	}
@@ -130,7 +165,7 @@ func (c Client) Sessions(ctx context.Context, dir string) ([]harness.Session, er
 	var result []harness.Session
 	cursor, seen := "", map[string]bool{}
 	for {
-		query := url.Values{"directory": {dir}, "archived": {"false"}, "limit": {"100"}}
+		query := initial
 		if cursor != "" {
 			query = url.Values{"cursor": {cursor}}
 		}
@@ -144,7 +179,7 @@ func (c Client) Sessions(ctx context.Context, dir string) ([]harness.Session, er
 			return nil, err
 		}
 		for _, s := range page.Data {
-			if s.ID == "" || s.Location.Directory != dir {
+			if s.ID == "" || !accept(s) {
 				continue
 			}
 			item := s.value()
@@ -162,16 +197,34 @@ func (c Client) Sessions(ctx context.Context, dir string) ([]harness.Session, er
 	}
 }
 
-func (c Client) Create(ctx context.Context, dir, parent string) (harness.Session, error) {
+func (c Client) Create(ctx context.Context, dir, parent, ref, agent string) (harness.Session, error) {
 	if !validDirectory(dir) {
 		return harness.Session{}, errors.New("worktree directory must be a clean absolute path")
 	}
+	if ref == "" {
+		return harness.Session{}, errors.New("a branch or commit is required for a session")
+	}
 	body := map[string]any{"location": map[string]string{"directory": dir}}
+	if agent != "" {
+		body["agent"] = agent
+	}
 	if parent != "" {
-		if _, err := c.checkedSession(ctx, dir, parent); err != nil {
+		path, err := c.checkedSession(ctx, dir, parent)
+		if err != nil {
 			return harness.Session{}, err
 		}
+		var existing struct {
+			Data session `json:"data"`
+		}
+		if err := c.request(ctx, http.MethodGet, path, nil, &existing); err != nil {
+			return harness.Session{}, err
+		}
+		if existing.Data.ID != parent || existing.Data.Location.Directory != dir || existing.Data.value().Ref != ref {
+			return harness.Session{}, errors.New("parent session is associated with a different worktree or branch")
+		}
 		body["parentID"] = parent
+	} else {
+		body["metadata"] = map[string]any{"revhunk": map[string]string{"ref": ref}}
 	}
 	var result struct {
 		Data session `json:"data"`
@@ -179,10 +232,81 @@ func (c Client) Create(ctx context.Context, dir, parent string) (harness.Session
 	if err := c.request(ctx, http.MethodPost, "/api/session", body, &result); err != nil {
 		return harness.Session{}, err
 	}
-	if result.Data.ID == "" || result.Data.Location.Directory != dir {
-		return harness.Session{}, errors.New("OpenCode created a session in an unexpected worktree")
+	if result.Data.ID == "" || result.Data.Location.Directory != dir || result.Data.value().Ref != ref || agent != "" && result.Data.Agent != agent {
+		return harness.Session{}, errors.New("OpenCode created a session with an unexpected worktree or branch")
 	}
 	return result.Data.value(), nil
+}
+
+func (c Client) Agents(ctx context.Context, dir string) ([]harness.Agent, error) {
+	if !validDirectory(dir) {
+		return nil, errors.New("worktree directory must be a clean absolute path")
+	}
+	query := url.Values{"location[directory]": {dir}}
+	var result struct {
+		Location struct {
+			Directory string `json:"directory"`
+		} `json:"location"`
+		Data []struct {
+			ID, Name, Description, Mode string
+			Hidden                      bool
+		} `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/api/agent?"+query.Encode(), nil, &result); err != nil {
+		return nil, err
+	}
+	if result.Location.Directory != dir {
+		return nil, errors.New("OpenCode returned agents for another worktree")
+	}
+	var agents []harness.Agent
+	for _, agent := range result.Data {
+		if !agent.Hidden && (agent.Mode == "subagent" || agent.Mode == "all") && agent.ID != "" {
+			agents = append(agents, harness.Agent{ID: agent.ID, Name: agent.Name, Description: agent.Description})
+		}
+	}
+	return agents, nil
+}
+
+func (c Client) Bind(ctx context.Context, dir, id, ref string) error {
+	if ref == "" {
+		return errors.New("a branch or commit is required for a session")
+	}
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return err
+	}
+	var existing struct {
+		Data session `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, path, nil, &existing); err != nil {
+		return err
+	}
+	if existing.Data.ID != id || existing.Data.Location.Directory != dir {
+		return errors.New("OpenCode session does not belong to this worktree")
+	}
+	if existing.Data.value().Ref != "" && existing.Data.value().Ref != ref {
+		return errors.New("session is already associated with a different branch")
+	}
+	metadata := existing.Data.Metadata
+	if metadata == nil {
+		metadata = map[string]json.RawMessage{}
+	}
+	var ours map[string]any
+	if len(metadata["revhunk"]) != 0 {
+		if err := json.Unmarshal(metadata["revhunk"], &ours); err != nil || ours == nil {
+			return errors.New("invalid Revhunk session metadata")
+		}
+	}
+	if ours == nil {
+		ours = map[string]any{}
+	}
+	ours["ref"] = ref
+	encoded, err := json.Marshal(ours)
+	if err != nil {
+		return err
+	}
+	metadata["revhunk"] = encoded
+	return c.request(ctx, http.MethodPatch, path, map[string]any{"metadata": metadata}, nil)
 }
 
 func (c Client) Messages(ctx context.Context, dir, id string) ([]harness.Message, error) {
@@ -196,7 +320,10 @@ func (c Client) Messages(ctx context.Context, dir, id string) ([]harness.Message
 			Content        []struct {
 				Type, Text, Name string
 				State            struct {
-					Status string `json:"status"`
+					Status  string                        `json:"status"`
+					Input   json.RawMessage               `json:"input"`
+					Content []struct{ Type, Text string } `json:"content"`
+					Error   json.RawMessage               `json:"error"`
 				} `json:"state"`
 			} `json:"content"`
 		} `json:"data"`
@@ -210,10 +337,24 @@ func (c Client) Messages(ctx context.Context, dir, id string) ([]harness.Message
 		text := m.Text
 		for _, part := range m.Content {
 			switch part.Type {
-			case "text":
+			case "text", "reasoning":
 				text += part.Text
 			case "tool":
 				text += "\n" + part.Name + " · " + part.State.Status + "\n"
+				if len(part.State.Input) > 0 && string(part.State.Input) != "{}" && string(part.State.Input) != "null" {
+					var pretty bytes.Buffer
+					if json.Indent(&pretty, part.State.Input, "", "  ") == nil {
+						text += pretty.String() + "\n"
+					}
+				}
+				for _, content := range part.State.Content {
+					if content.Type == "text" && content.Text != "" {
+						text += content.Text + "\n"
+					}
+				}
+				if len(part.State.Error) > 0 && string(part.State.Error) != "null" {
+					text += string(part.State.Error) + "\n"
+				}
 			}
 		}
 		if text != "" {
@@ -221,6 +362,20 @@ func (c Client) Messages(ctx context.Context, dir, id string) ([]harness.Message
 		}
 	}
 	return messages, nil
+}
+
+func (c Client) Changes(ctx context.Context, dir, id string) ([]harness.Change, error) {
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Data []harness.Change `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, path+"/diff?context=3", nil, &result); err != nil {
+		return nil, err
+	}
+	return result.Data, nil
 }
 
 func (c Client) Prompt(ctx context.Context, dir, id, text string) error {

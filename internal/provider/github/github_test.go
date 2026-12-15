@@ -14,6 +14,18 @@ import (
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
+func TestClientRunsInItsWorktree(t *testing.T) {
+	bin, dir := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\npwd\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := (Client{Dir: dir}).run(context.Background(), "version")
+	if err != nil || strings.TrimSpace(string(out)) != dir {
+		t.Fatalf("gh directory = %q, %v", out, err)
+	}
+}
+
 type fakeGH struct {
 	calls   [][]string
 	replies []string
@@ -610,6 +622,18 @@ func TestBranchPullRequestLoadsThePullRequestOfTheBranch(t *testing.T) {
 	}
 	if want := []string{"pr", "view", "--json=url"}; !slices.Equal(gh.calls[0], want) || arg(gh.calls[1], "owner=") != "o" || arg(gh.calls[1], "number=") != "7" {
 		t.Fatalf("calls=%q", gh.calls)
+	}
+}
+
+func TestBranchPullRequestUsesSelectedHistoricalBranch(t *testing.T) {
+	gh := &fakeGH{replies: []string{`{"url":"https://github.com/o/r/pull/7"}`, detailJSON}}
+	client := gh.client()
+	client.Head = "feature/old"
+	if _, err := client.BranchPullRequest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"pr", "view", "feature/old", "--json=url"}; !slices.Equal(gh.calls[0], want) {
+		t.Fatalf("calls = %q", gh.calls)
 	}
 }
 

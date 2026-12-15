@@ -16,8 +16,10 @@ import (
 )
 
 type Source struct {
-	Dir  string
-	Base string
+	Dir    string
+	Base   string
+	Target string
+	Live   bool
 }
 
 func (s Source) WithBase(base string) review.Source {
@@ -39,7 +41,11 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 func (s Source) Commits(ctx context.Context) ([]review.Commit, error) {
-	out, err := run(ctx, s.Dir, "log", "--format=%H%x1f%s%x1f%an%x1f%aI%x1f%b%x1e", s.Base+"..HEAD")
+	target := s.Target
+	if target == "" {
+		target = "HEAD"
+	}
+	out, err := run(ctx, s.Dir, "log", "--format=%H%x1f%s%x1f%an%x1f%aI%x1f%b%x1e", s.Base+".."+target)
 	if err != nil {
 		return nil, err
 	}
@@ -66,14 +72,46 @@ func (s Source) Files(ctx context.Context, commit string) ([]review.File, error)
 		}
 		return parseDiff(out), nil
 	}
-	base, err := run(ctx, s.Dir, "merge-base", s.Base, "HEAD")
+	target := s.Target
+	if target == "" {
+		target = "HEAD"
+	}
+	base, err := run(ctx, s.Dir, "merge-base", s.Base, target)
 	if err != nil {
 		return nil, err
+	}
+	if s.Target != "" {
+		if s.Live {
+			ref, err := Reference(ctx, s.Dir)
+			if err != nil {
+				return nil, err
+			}
+			if ref == s.Target {
+				return s.filesSince(ctx, strings.TrimSpace(base))
+			}
+		}
+		out, err := run(ctx, s.Dir, "diff", "--no-color", "--no-ext-diff", "-M", strings.TrimSpace(base), target)
+		if err != nil {
+			return nil, err
+		}
+		return parseDiff(out), nil
 	}
 	return s.filesSince(ctx, strings.TrimSpace(base))
 }
 
 func (s Source) UncommittedFiles(ctx context.Context) ([]review.File, error) {
+	if s.Target != "" {
+		if !s.Live {
+			return nil, nil
+		}
+		ref, err := Reference(ctx, s.Dir)
+		if err != nil {
+			return nil, err
+		}
+		if ref != s.Target {
+			return nil, nil
+		}
+	}
 	return s.filesSince(ctx, "HEAD")
 }
 
@@ -154,6 +192,7 @@ func parseDiff(out string) []review.File {
 type Worktree struct {
 	Directory string
 	Branch    string
+	Head      string
 	Detached  bool
 	Bare      bool
 	Locked    bool
@@ -181,6 +220,8 @@ func Worktrees(ctx context.Context, dir string) ([]Worktree, error) {
 			current.Directory = value
 		case "branch":
 			current.Branch = strings.TrimPrefix(value, "refs/heads/")
+		case "HEAD":
+			current.Head = value
 		case "detached":
 			current.Detached = true
 		case "bare":
@@ -192,6 +233,71 @@ func Worktrees(ctx context.Context, dir string) ([]Worktree, error) {
 		}
 	}
 	return worktrees, nil
+}
+
+func CreateWorktree(ctx context.Context, dir, branch string) (string, error) {
+	if strings.TrimSpace(branch) != branch || branch == "" {
+		return "", errors.New("enter a branch name")
+	}
+	if _, err := run(ctx, dir, "check-ref-format", "--branch", branch); err != nil {
+		return "", fmt.Errorf("invalid branch %q: %w", branch, err)
+	}
+	root, err := Root(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(root+"-worktrees", filepath.FromSlash(branch))
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("worktree path already exists: %s", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	if _, err := run(ctx, root, "worktree", "add", "-b", branch, "--", path, "HEAD"); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func Reference(ctx context.Context, dir string) (string, error) {
+	out, err := run(ctx, dir, "symbolic-ref", "-q", "HEAD")
+	if err == nil {
+		return strings.TrimSpace(out), nil
+	}
+	out, err = run(ctx, dir, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+func ResolveReference(ctx context.Context, dir, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errors.New("enter a branch name or commit ID")
+	}
+	ref := name
+	isHash := len(name) == 40 || len(name) == 64
+	for _, r := range name {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			isHash = false
+			break
+		}
+	}
+	if !isHash {
+		if !strings.HasPrefix(ref, "refs/heads/") {
+			ref = "refs/heads/" + ref
+		}
+		if _, err := run(ctx, dir, "check-ref-format", ref); err != nil {
+			return "", fmt.Errorf("invalid branch %q: %w", name, err)
+		}
+	}
+	if _, err := run(ctx, dir, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}"); err != nil {
+		return "", fmt.Errorf("find branch or commit %q: %w", name, err)
+	}
+	return ref, nil
 }
 
 func Branch(ctx context.Context, dir string) (string, error) {

@@ -322,6 +322,25 @@ func (s *Service) Branch() string {
 	return s.branch
 }
 
+func (s *Service) WithAgent(agent Agent) *Service {
+	next := *s
+	next.agent = agent
+	return &next
+}
+
+func (s *Service) WithStore(store Store) *Service {
+	next := *s
+	next.store = store
+	return &next
+}
+
+func (s *Service) Historical(source Source, branch string) *Service {
+	next := *s
+	next.source, next.branch = source, branch
+	next.CurrentBranch, next.Exists = nil, nil
+	return &next
+}
+
 type baseSource interface {
 	WithBase(string) Source
 }

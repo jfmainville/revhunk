@@ -20,6 +20,7 @@ import (
 type state struct {
 	Viewed   map[string]map[string]string
 	Comments map[string][]review.Comment
+	Migrated map[string]bool `json:",omitempty"`
 }
 
 type JSON struct {

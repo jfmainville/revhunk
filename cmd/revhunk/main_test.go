@@ -13,9 +13,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/jfmainville/revhunk/internal/provider/git"
 	"github.com/jfmainville/revhunk/internal/provider/github"
 	"github.com/jfmainville/revhunk/internal/review"
 	"github.com/jfmainville/revhunk/internal/store"
+	"github.com/jfmainville/revhunk/internal/tui"
 )
 
 func TestUsageHidesAgentCommands(t *testing.T) {
@@ -104,6 +106,113 @@ func TestSetupWiresBranchAndBase(t *testing.T) {
 		if !strings.Contains(out, want) || !strings.Contains(out, " feature") || strings.Contains(out, "…feature") || strings.Contains(out, filepath.Base(dir)+" ·") {
 			t.Fatalf("base %q: view missing %q, the branch in the status bar, or shows the branch in the diff title or the repo name:\n%s", base, want, out)
 		}
+	}
+}
+
+func TestSetupRefReviewsTheSessionBranchWithoutCheckout(t *testing.T) {
+	dir := gitRepo(t)
+	runGit := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("feature content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "feature.txt")
+	runGit("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "feature")
+	runGit("checkout", "-q", "-b", "other", "main")
+	if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model, err := setupRef(context.Background(), dir, "main", "refs/heads/feature", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, _ := model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	model = updated.(tui.Model)
+	updated, _ = model.Update(model.Init()())
+	model = updated.(tui.Model)
+	out := ansi.Strip(model.View().Content)
+	if !strings.Contains(out, "feature.txt") || !strings.Contains(out, "feature content") || strings.Contains(out, "other.txt") {
+		t.Fatalf("historical review shows the wrong worktree:\n%s", out)
+	}
+	branch, err := git.Branch(context.Background(), dir)
+	if err != nil || branch != "other" {
+		t.Fatalf("worktree was changed: %q, %v", branch, err)
+	}
+	if _, err := setupRef(context.Background(), dir, "main", "refs/heads/missing", ""); err == nil {
+		t.Fatal("accepted a missing branch")
+	}
+}
+
+func TestServicePreservesLegacyLinkedWorktreeComments(t *testing.T) {
+	ctx := context.Background()
+	dir := gitRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	if out, err := exec.Command("git", "-C", dir, "worktree", "add", "-q", "-b", "other", linked).CombinedOutput(); err != nil {
+		t.Fatalf("create worktree: %v: %s", err, out)
+	}
+	path, err := git.StatePath(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.AddComment(ctx, "other", review.Comment{Body: "existing review"}); err != nil {
+		t.Fatal(err)
+	}
+	svc, _, _, _, err := service(ctx, linked, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	comments, err := svc.Comments(ctx)
+	if err != nil || len(comments) != 1 || comments[0].Body != "existing review" {
+		t.Fatalf("linked comments = %+v, %v", comments, err)
+	}
+	if err := svc.DeleteComment(ctx, comments[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	svc, _, _, _, err = service(ctx, linked, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	comments, err = svc.Comments(ctx)
+	if err != nil || len(comments) != 0 {
+		t.Fatal("deleted comment was reimported")
+	}
+}
+
+func TestServicesIsolateDetachedWorktrees(t *testing.T) {
+	ctx := context.Background()
+	dir := gitRepo(t)
+	one, two := filepath.Join(t.TempDir(), "one"), filepath.Join(t.TempDir(), "two")
+	for _, tree := range []string{one, two} {
+		out, err := exec.Command("git", "-C", dir, "worktree", "add", "-q", "--detach", tree, "HEAD").CombinedOutput()
+		if err != nil {
+			t.Fatalf("create worktree: %v: %s", err, out)
+		}
+	}
+	first, _, _, _, err := service(ctx, one, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.AddComment(ctx, review.Comment{Body: "only in first"}); err != nil {
+		t.Fatal(err)
+	}
+	second, _, _, _, err := service(ctx, two, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if comments, err := second.Comments(ctx); err != nil || len(comments) != 0 {
+		t.Fatalf("second worktree comments = %v, %v", comments, err)
+	}
+	if comments, err := first.Comments(ctx); err != nil || len(comments) != 1 || comments[0].Body != "only in first" {
+		t.Fatalf("first worktree comments = %v, %v", comments, err)
 	}
 }
 

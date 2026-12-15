@@ -3,12 +3,22 @@ package harness
 import "context"
 
 type Session struct {
-	ID, ParentID, Title, Agent, Directory string
-	Running                               bool
+	ID, ParentID, Title, Agent, Directory, Ref string
+	Running                                    bool
 }
 
 type Message struct {
 	ID, Role, Text string
+}
+
+type Change struct {
+	File, Patch, Status  string
+	Additions, Deletions int
+	More                 bool
+}
+
+type Agent struct {
+	ID, Name, Description string
 }
 
 type Skill struct {
@@ -27,8 +37,12 @@ type Permission struct {
 
 type Client interface {
 	Sessions(context.Context, string) ([]Session, error)
-	Create(context.Context, string, string) (Session, error)
+	ProjectSessions(context.Context, string) ([]Session, error)
+	Create(context.Context, string, string, string, string) (Session, error)
+	Agents(context.Context, string) ([]Agent, error)
+	Bind(context.Context, string, string, string) error
 	Messages(context.Context, string, string) ([]Message, error)
+	Changes(context.Context, string, string) ([]Change, error)
 	Prompt(context.Context, string, string, string) error
 	Skills(context.Context, string) ([]Skill, error)
 	ActivateSkill(context.Context, string, string, string) error

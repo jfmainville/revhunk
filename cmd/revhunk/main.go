@@ -17,6 +17,8 @@ import (
 
 	"github.com/jfmainville/revhunk/internal/agent"
 	"github.com/jfmainville/revhunk/internal/config"
+	"github.com/jfmainville/revhunk/internal/harness"
+	"github.com/jfmainville/revhunk/internal/harness/opencode"
 	"github.com/jfmainville/revhunk/internal/provider/git"
 	"github.com/jfmainville/revhunk/internal/provider/github"
 	"github.com/jfmainville/revhunk/internal/review"
@@ -170,13 +172,77 @@ func pick(flag, fromConfig string) string {
 }
 
 func setup(ctx context.Context, dir, base string) (tui.Model, error) {
+	return setupRef(ctx, dir, base, "", "")
+}
+
+func setupRef(ctx context.Context, dir, base, ref, owner string) (tui.Model, error) {
 	svc, st, root, base, err := service(ctx, dir, base)
 	if err != nil {
 		return tui.Model{}, err
 	}
+	if owner != "" && owner != root {
+		if !filepath.IsAbs(owner) || filepath.Clean(owner) != owner {
+			return tui.Model{}, errors.New("invalid session worktree path")
+		}
+		svc = svc.WithStore(store.Worktree(st, owner))
+	}
+	if ref != "" {
+		ref, err = git.ResolveReference(ctx, root, ref)
+		if err != nil {
+			return tui.Model{}, err
+		}
+		branch := strings.TrimPrefix(ref, "refs/heads/")
+		trees, err := git.Worktrees(ctx, root)
+		if err != nil {
+			return tui.Model{}, err
+		}
+		scope := root
+		if owner != "" {
+			scope = owner
+		}
+		if strings.HasPrefix(ref, "refs/heads/") && len(trees) > 0 && trees[0].Directory != scope {
+			occupied := false
+			for _, tree := range trees {
+				if tree.Branch == branch && tree.Directory != scope {
+					occupied = true
+				}
+			}
+			if !occupied {
+				if err := st.MigrateWorktree(scope, branch); err != nil {
+					return tui.Model{}, err
+				}
+			}
+		}
+		svc = svc.Historical(git.Source{Dir: root, Base: base, Target: ref, Live: true}, branch)
+	}
 	checkout := func(ctx context.Context, pr review.PullRequest) error { return git.CheckoutPullRequest(ctx, root, pr) }
 	branches := func(ctx context.Context) ([]string, error) { return git.DiffBranches(ctx, root) }
-	return tui.New(svc, root, base).WithHost(github.Client{}, pullRequestReview(github.Client{}, st)).WithCheckout(checkout).WithDiffBranches(branches).WithRepo(git.Repo(ctx, root)), nil
+	trees := func(ctx context.Context) ([]string, error) {
+		worktrees, err := git.Worktrees(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+		var paths []string
+		for _, tree := range worktrees {
+			if !tree.Bare && !tree.Prunable {
+				paths = append(paths, tree.Directory)
+			}
+		}
+		return paths, nil
+	}
+	open := func(ctx context.Context, dir, owner, ref string) (tui.Model, error) {
+		paths, err := trees(ctx)
+		if err != nil {
+			return tui.Model{}, err
+		}
+		if !slices.Contains(paths, dir) {
+			return tui.Model{}, errors.New("the selected worktree is no longer available")
+		}
+		return setupRef(ctx, dir, base, ref, owner)
+	}
+	connect := func(ctx context.Context) (harness.Client, error) { return opencode.Connect(ctx) }
+	client := github.Client{Dir: root, Head: strings.TrimPrefix(ref, "refs/heads/")}
+	return tui.New(svc, root, base).WithHost(client, pullRequestReview(client, st)).WithCheckout(checkout).WithDiffBranches(branches).WithRepo(git.Repo(ctx, root)).WithHarness(connect, trees, git.CreateWorktree, git.Reference, git.ResolveReference, open, agent.New), nil
 }
 
 func pullRequestReview(client github.Client, st review.Store) func(review.PullRequest) *review.Service {
@@ -212,12 +278,33 @@ func service(ctx context.Context, dir, base string) (*review.Service, *store.JSO
 		return nil, nil, "", "", err
 	}
 	err = st.KeepBranches(func(b string) bool {
-		return b == branch || slices.Contains(branches, b) || strings.Contains(b, "#")
+		return b == branch || b == "HEAD" || store.IsWorktreeBranch(b) || slices.Contains(branches, b) || strings.Contains(b, "#")
 	})
 	if err != nil {
 		return nil, nil, "", "", err
 	}
-	svc := review.NewService(git.Source{Dir: root, Base: base}, st, agent.New(root), branch)
+	trees, err := git.Worktrees(ctx, root)
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	var reviewStore review.Store = st
+	if len(trees) > 0 && trees[0].Directory != root {
+		if branch != "HEAD" {
+			count := 0
+			for _, tree := range trees {
+				if tree.Branch == branch {
+					count++
+				}
+			}
+			if count == 1 {
+				if err := st.MigrateWorktree(root, branch); err != nil {
+					return nil, nil, "", "", err
+				}
+			}
+		}
+		reviewStore = store.Worktree(st, root)
+	}
+	svc := review.NewService(git.Source{Dir: root, Base: base}, reviewStore, agent.New(root), branch)
 	svc.ReplyCommand, _ = os.Executable()
 	svc.CurrentBranch = func(ctx context.Context) (string, error) { return git.Branch(ctx, root) }
 	svc.Exists = func(path string) bool {

@@ -51,6 +51,37 @@ func TestSessions(t *testing.T) {
 	}
 }
 
+func TestProjectSessionsIncludesPastWorktreesOnlyForTheProject(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/location":
+			if r.URL.Query().Get("location[directory]") != "/repo" {
+				t.Error("incorrect location")
+			}
+			fmt.Fprint(w, `{"directory":"/repo","project":{"id":"project1"}}`)
+		case "/api/session/active":
+			fmt.Fprint(w, `{"data":{}}`)
+		case "/api/session":
+			if r.URL.Query().Get("project") != "project1" {
+				t.Error("incorrect project filter")
+			}
+			fmt.Fprint(w, `{"data":[{"id":"one","projectID":"project1","location":{"directory":"/repo"}},{"id":"old","projectID":"project1","location":{"directory":"/removed"}},{"id":"other","projectID":"other","location":{"directory":"/else"}}],"cursor":{}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	c := Client{URL: server.URL}
+	sessions, err := c.ProjectSessions(context.Background(), "/repo")
+	if err != nil || len(sessions) != 2 || sessions[1].Directory != "/removed" {
+		t.Fatalf("sessions = %+v, %v", sessions, err)
+	}
+	if _, err := c.ProjectSessions(context.Background(), "relative"); err == nil {
+		t.Fatal("accepted relative location")
+	}
+}
+
 func TestSessionsRejectsRepeatedCursor(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,11 +102,12 @@ func TestCreateAndSessionIsolation(t *testing.T) {
 	posts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			fmt.Fprint(w, `{"data":{"id":"ses_parent","location":{"directory":"/repo"}}}`)
+			fmt.Fprint(w, `{"data":{"id":"ses_parent","metadata":{"revhunk":{"ref":"refs/heads/main"}},"location":{"directory":"/repo"}}}`)
 			return
 		}
 		posts++
 		var body struct {
+			Agent    string `json:"agent"`
 			ParentID string `json:"parentID"`
 			Location struct {
 				Directory string `json:"directory"`
@@ -84,18 +116,18 @@ func TestCreateAndSessionIsolation(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
-		if body.ParentID != "ses_parent" || body.Location.Directory != "/repo" {
+		if body.ParentID != "ses_parent" || body.Location.Directory != "/repo" || body.Agent != "general" {
 			t.Errorf("unexpected create body %+v", body)
 		}
-		fmt.Fprint(w, `{"data":{"id":"ses_child","parentID":"ses_parent","location":{"directory":"/repo"}}}`)
+		fmt.Fprint(w, `{"data":{"id":"ses_child","parentID":"ses_parent","agent":"general","metadata":{"revhunk":{"ref":"refs/heads/main"}},"location":{"directory":"/repo"}}}`)
 	}))
 	defer server.Close()
 	c := Client{URL: server.URL}
-	s, err := c.Create(context.Background(), "/repo", "ses_parent")
+	s, err := c.Create(context.Background(), "/repo", "ses_parent", "refs/heads/main", "general")
 	if err != nil || s.ID != "ses_child" || s.ParentID != "ses_parent" {
 		t.Fatalf("create = %+v, %v", s, err)
 	}
-	if _, err := c.Create(context.Background(), "/different", "ses_parent"); err == nil {
+	if _, err := c.Create(context.Background(), "/different", "ses_parent", "refs/heads/main", ""); err == nil {
 		t.Fatal("allowed child session in a different worktree")
 	}
 	if err := c.Prompt(context.Background(), "/different", "ses_parent", "change files"); err == nil {
@@ -103,6 +135,93 @@ func TestCreateAndSessionIsolation(t *testing.T) {
 	}
 	if posts != 1 {
 		t.Fatalf("sent %d requests that modify a session", posts)
+	}
+}
+
+func TestAgentsListsAvailableSubagents(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/agent" || r.URL.Query().Get("location[directory]") != "/repo" {
+			t.Errorf("unexpected request %s", r.URL.String())
+		}
+		fmt.Fprint(w, `{"location":{"directory":"/repo"},"data":[{"id":"general","name":"General","mode":"subagent","hidden":false},{"id":"build","mode":"primary","hidden":false},{"id":"private","mode":"subagent","hidden":true},{"id":"both","name":"Both","mode":"all","hidden":false}]}`)
+	}))
+	defer server.Close()
+	c := Client{URL: server.URL}
+	agents, err := c.Agents(context.Background(), "/repo")
+	if err != nil || len(agents) != 2 || agents[0].ID != "general" || agents[1].ID != "both" {
+		t.Fatalf("agents = %+v, %v", agents, err)
+	}
+	if _, err := c.Agents(context.Background(), "relative"); err == nil {
+		t.Fatal("accepted relative directory")
+	}
+}
+
+func TestCreateRootRecordsBranch(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Metadata struct {
+				Revhunk struct {
+					Ref string `json:"ref"`
+				} `json:"revhunk"`
+			} `json:"metadata"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if body.Metadata.Revhunk.Ref != "refs/heads/feature" {
+			t.Errorf("ref = %q", body.Metadata.Revhunk.Ref)
+		}
+		fmt.Fprint(w, `{"data":{"id":"ses_new","metadata":{"revhunk":{"ref":"refs/heads/feature"}},"location":{"directory":"/repo"}}}`)
+	}))
+	defer server.Close()
+	c := Client{URL: server.URL}
+	s, err := c.Create(context.Background(), "/repo", "", "refs/heads/feature", "")
+	if err != nil || s.Ref != "refs/heads/feature" {
+		t.Fatalf("session = %+v, %v", s, err)
+	}
+	if _, err := c.Create(context.Background(), "/repo", "", "", ""); err == nil {
+		t.Fatal("accepted missing branch")
+	}
+}
+
+func TestBindPreservesMetadataAndRejectsRebinding(t *testing.T) {
+	t.Parallel()
+	ref := ""
+	patches := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			if _, err := fmt.Fprintf(w, `{"data":{"id":"ses_1","metadata":{"other":{"key":"value"},"revhunk":{"ref":%q,"extra":"kept"}},"location":{"directory":"/repo"}}}`, ref); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		patches++
+		var body struct {
+			Metadata map[string]map[string]any `json:"metadata"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if body.Metadata["other"]["key"] != "value" || body.Metadata["revhunk"]["extra"] != "kept" || body.Metadata["revhunk"]["ref"] != "refs/heads/old" {
+			t.Errorf("metadata = %+v", body.Metadata)
+		}
+	}))
+	defer server.Close()
+	c := Client{URL: server.URL}
+	if err := c.Bind(context.Background(), "/repo", "ses_1", "refs/heads/old"); err != nil {
+		t.Fatal(err)
+	}
+	ref = "refs/heads/feature"
+	if err := c.Bind(context.Background(), "/repo", "ses_1", "refs/heads/old"); err == nil {
+		t.Fatal("allowed rebinding to a different branch")
+	}
+	if patches != 1 {
+		t.Fatalf("patches = %d", patches)
+	}
+	if err := c.Bind(context.Background(), "/repo", "ses_1", ""); err == nil {
+		t.Fatal("accepted empty branch")
 	}
 }
 
@@ -116,7 +235,9 @@ func TestMessagesAndPrompt(t *testing.T) {
 			if r.URL.Query().Get("order") != "desc" {
 				t.Errorf("messages not ordered newest first")
 			}
-			fmt.Fprint(w, `{"data":[{"id":"a","type":"assistant","content":[{"type":"text","text":"answer"},{"type":"tool","name":"read","state":{"status":"completed"}}]},{"id":"u","type":"user","text":"question"}]}`)
+			fmt.Fprint(w, `{"data":[{"id":"a","type":"assistant","content":[{"type":"text","text":"answer"},{"type":"tool","name":"read","state":{"status":"completed","input":{"path":"a.go"},"content":[{"type":"text","text":"file contents"}]}}]},{"id":"u","type":"user","text":"question"}]}`)
+		case "/api/session/ses_1/diff":
+			fmt.Fprint(w, `{"data":[{"file":"a.go","patch":"-old\n+new","additions":1,"deletions":1,"status":"modified"}]}`)
 		case "/api/session/ses_1/prompt":
 			var body map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -132,8 +253,12 @@ func TestMessagesAndPrompt(t *testing.T) {
 	defer server.Close()
 	c := Client{URL: server.URL}
 	messages, err := c.Messages(context.Background(), "/repo", "ses_1")
-	if err != nil || len(messages) != 2 || messages[0].Text != "question" || !strings.Contains(messages[1].Text, "read · completed") {
+	if err != nil || len(messages) != 2 || messages[0].Text != "question" || !strings.Contains(messages[1].Text, "read · completed") || !strings.Contains(messages[1].Text, "file contents") || !strings.Contains(messages[1].Text, "a.go") {
 		t.Fatalf("messages = %+v, %v", messages, err)
+	}
+	changes, err := c.Changes(context.Background(), "/repo", "ses_1")
+	if err != nil || len(changes) != 1 || changes[0].File != "a.go" || changes[0].Additions != 1 || changes[0].Deletions != 1 || changes[0].Patch != "-old\n+new" {
+		t.Fatalf("changes = %+v, %v", changes, err)
 	}
 	if err := c.Prompt(context.Background(), "/repo", "ses_1", "follow up"); err != nil {
 		t.Fatal(err)

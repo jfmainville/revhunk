@@ -100,6 +100,82 @@ func TestWorktrees(t *testing.T) {
 	}
 }
 
+func TestCreateWorktree(t *testing.T) {
+	dir := repo(t)
+	ctx := context.Background()
+	path, err := CreateWorktree(ctx, dir, "agent/example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != filepath.Join(dir+"-worktrees", "agent", "example") {
+		t.Fatalf("worktree path = %q", path)
+	}
+	if branch, err := Branch(ctx, path); err != nil || branch != "agent/example" {
+		t.Fatalf("worktree branch = %q, %v", branch, err)
+	}
+	if branch, err := Branch(ctx, dir); err != nil || branch != "feature" {
+		t.Fatalf("original branch changed = %q, %v", branch, err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "keep.txt"), []byte("user data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CreateWorktree(ctx, dir, "agent/example"); err == nil {
+		t.Fatal("allowed replacing an existing worktree")
+	}
+	if _, err := os.Stat(filepath.Join(path, "keep.txt")); err != nil {
+		t.Fatal("existing worktree data was changed")
+	}
+	for _, name := range []string{"", "../bad", "-bad", "white space"} {
+		if _, err := CreateWorktree(ctx, dir, name); err == nil {
+			t.Errorf("accepted invalid branch %q", name)
+		}
+	}
+}
+
+func TestSessionReferenceAndHistoricalDiff(t *testing.T) {
+	dir := repo(t)
+	ctx := context.Background()
+	write(t, dir, "keep.go", "package keep\n\nfunc Feature() {}\n")
+	feature := commit(t, dir, "feature change")
+	ref, err := Reference(ctx, dir)
+	if err != nil || ref != "refs/heads/feature" {
+		t.Fatalf("reference = %q, %v", ref, err)
+	}
+	if got, err := ResolveReference(ctx, dir, "feature"); err != nil || got != ref {
+		t.Fatalf("resolve feature = %q, %v", got, err)
+	}
+	if got, err := ResolveReference(ctx, dir, feature); err != nil || got != feature {
+		t.Fatalf("resolve commit = %q, %v", got, err)
+	}
+	for _, bad := range []string{"", "missing", "--help", "feature..other"} {
+		if _, err := ResolveReference(ctx, dir, bad); err == nil {
+			t.Errorf("accepted invalid reference %q", bad)
+		}
+	}
+	source := Source{Dir: dir, Base: "main", Target: ref, Live: true}
+	write(t, dir, "work.txt", "uncommitted on feature\n")
+	files, err := source.UncommittedFiles(ctx)
+	if err != nil || len(files) != 1 || files[0].Path != "work.txt" {
+		t.Fatalf("live files = %+v, %v", files, err)
+	}
+	git(t, dir, "checkout", "-q", "-b", "other", "main")
+	write(t, dir, "keep.go", "package keep\n\nfunc Other() {}\n")
+	files, err = source.Files(ctx, "")
+	if err != nil || len(files) != 1 || !strings.Contains(files[0].Patch, "Feature") || strings.Contains(files[0].Patch, "Other") {
+		t.Fatalf("historical files = %+v, %v", files, err)
+	}
+	if files, err = source.UncommittedFiles(ctx); err != nil || len(files) != 0 {
+		t.Fatalf("historical uncommitted files = %+v, %v", files, err)
+	}
+	commits, err := source.Commits(ctx)
+	if err != nil || len(commits) != 1 || commits[0].SHA != feature {
+		t.Fatalf("historical commits = %+v, %v", commits, err)
+	}
+	if branch, err := Branch(ctx, dir); err != nil || branch != "other" {
+		t.Fatalf("historical review changed the working branch: %q, %v", branch, err)
+	}
+}
+
 func TestCommitsListsBranchCommitsNewestFirst(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "keep.go", "package keep\n\nfunc A() { _ = 1 }\n")

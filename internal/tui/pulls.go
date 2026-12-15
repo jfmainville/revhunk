@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	tabAgent = iota
+	tabSessions = iota
+	tabAgent
 	tabPulls
 )
 

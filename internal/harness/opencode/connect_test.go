@@ -3,7 +3,9 @@ package opencode
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +23,9 @@ func TestLiveService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := client.ProjectSessions(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
 	sessions, err := client.Sessions(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
@@ -29,6 +34,111 @@ func TestLiveService(t *testing.T) {
 		if session.Directory != root || session.ID == "" {
 			t.Fatalf("session has an unexpected location or empty ID")
 		}
+	}
+	ref := "refs/heads/revhunk-integration-test"
+	parent, err := client.Create(context.Background(), root, "", ref, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		path, err := sessionPath(parent.ID)
+		if err == nil {
+			err = client.request(context.Background(), http.MethodDelete, path, nil, nil)
+		}
+		if err != nil {
+			t.Errorf("delete test session: %v", err)
+		}
+	})
+	agents, err := client.Agents(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := ""
+	if len(agents) > 0 {
+		agent = agents[0].ID
+	}
+	child, err := client.Create(context.Background(), root, parent.ID, ref, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		path, err := sessionPath(child.ID)
+		if err == nil {
+			err = client.request(context.Background(), http.MethodDelete, path, nil, nil)
+		}
+		if err != nil {
+			t.Errorf("delete test subagent: %v", err)
+		}
+	})
+	if child.ParentID != parent.ID || child.Ref != ref {
+		t.Fatalf("subagent did not inherit its parent's branch")
+	}
+	all, err := client.ProjectSessions(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundParent, foundChild := false, false
+	for _, session := range all {
+		if session.ID == parent.ID && session.Ref == ref {
+			foundParent = true
+		}
+		if session.ID == child.ID && session.ParentID == parent.ID {
+			foundChild = true
+		}
+	}
+	if !foundParent || !foundChild {
+		t.Fatal("project history did not include both test sessions")
+	}
+	if err := client.Bind(context.Background(), root, parent.ID, ref); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLiveServiceFindsLinkedWorktreeSessions(t *testing.T) {
+	if os.Getenv("REVHUNK_TEST_OPENCODE") != "1" {
+		t.Skip("set REVHUNK_TEST_OPENCODE=1 to test the local OpenCode service")
+	}
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	runGit("init", "-q", "-b", "main")
+	runGit("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "base")
+	worktree := filepath.Join(t.TempDir(), "linked")
+	runGit("worktree", "add", "-q", "-b", "agent-branch", worktree)
+	client, err := Connect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := client.Create(context.Background(), worktree, "", "refs/heads/agent-branch", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		path, err := sessionPath(session.ID)
+		if err == nil {
+			err = client.request(context.Background(), http.MethodDelete, path, nil, nil)
+		}
+		if err != nil {
+			t.Errorf("delete test session: %v", err)
+		}
+	})
+	list, err := client.ProjectSessions(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range list {
+		if s.ID == session.ID && s.Directory == worktree {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("project history did not include the linked worktree session")
 	}
 }
 

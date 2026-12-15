@@ -528,6 +528,49 @@ func TestPromptErrors(t *testing.T) {
 	}
 }
 
+func TestWithStoreSeparatesReviewState(t *testing.T) {
+	svc := promptService(t, nil)
+	other := svc.WithStore(newStore(t))
+	if comments, err := other.Comments(context.Background()); err != nil || len(comments) != 0 {
+		t.Fatalf("new store comments = %v, %v", comments, err)
+	}
+	if comments, err := svc.Comments(context.Background()); err != nil || len(comments) != 4 {
+		t.Fatalf("original store comments = %v, %v", comments, err)
+	}
+}
+
+func TestHistoricalKeepsTheOriginalAndUsesItsOwnSource(t *testing.T) {
+	svc := promptService(t, nil)
+	svc.CurrentBranch = func(context.Context) (string, error) { return "other", nil }
+	svc.Exists = func(string) bool { return false }
+	historical := svc.Historical(&fakeSource{files: map[string][]review.File{"": {{Path: "historic"}}}}, "old")
+	files, err := historical.Files(context.Background(), "")
+	if err != nil || len(files) != 1 || files[0].Path != "historic" || historical.Branch() != "old" || svc.Branch() != "feature" {
+		t.Fatalf("historical files = %+v, %v", files, err)
+	}
+	if next, err := historical.SyncBranch(context.Background()); err != nil || next.Branch() != "old" {
+		t.Fatal("historical review should not follow the checked out branch")
+	}
+	if count, err := historical.PruneComments(context.Background(), nil); err != nil || count != 0 {
+		t.Fatal("historical review should not prune using the working tree")
+	}
+}
+
+func TestWithAgentReplacesAgentWithoutChangingOriginal(t *testing.T) {
+	originalAgent := &fakeAgent{panes: []review.AgentPane{{ID: "original"}}}
+	newAgent := &fakeAgent{panes: []review.AgentPane{{ID: "new"}}}
+	svc := promptService(t, originalAgent)
+	next := svc.WithAgent(newAgent)
+	original, err := svc.AgentPanes(context.Background())
+	if err != nil || len(original) != 1 || original[0].ID != "original" {
+		t.Fatalf("original panes = %v, %v", original, err)
+	}
+	got, err := next.AgentPanes(context.Background())
+	if err != nil || len(got) != 1 || got[0].ID != "new" || next.Branch() != svc.Branch() {
+		t.Fatalf("replacement panes = %v, %v", got, err)
+	}
+}
+
 func TestSendCommentsPromptsTheAgent(t *testing.T) {
 	ctx := context.Background()
 	agent := &fakeAgent{}

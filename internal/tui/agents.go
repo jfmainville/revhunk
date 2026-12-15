@@ -37,6 +37,14 @@ func (m *Model) applyPanes(msg panesMsg) tea.Cmd {
 		return nil
 	}
 	pane, ok := review.PreferredPane(msg.panes, m.agent)
+	if msg.send && m.sessions.client != nil && len(msg.panes) <= 1 {
+		if len(msg.panes) == 1 {
+			pane = msg.panes[0]
+		} else {
+			pane = review.AgentPane{}
+		}
+		ok = true
+	}
 	switch {
 	case msg.send && ok:
 		return m.sendTo(pane)
