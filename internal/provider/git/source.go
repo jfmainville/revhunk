@@ -151,6 +151,49 @@ func parseDiff(out string) []review.File {
 	return files
 }
 
+type Worktree struct {
+	Directory string
+	Branch    string
+	Detached  bool
+	Bare      bool
+	Locked    bool
+	Prunable  bool
+}
+
+func Worktrees(ctx context.Context, dir string) ([]Worktree, error) {
+	out, err := run(ctx, dir, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var worktrees []Worktree
+	var current Worktree
+	for field := range strings.SplitSeq(out, "\x00") {
+		if field == "" {
+			if current.Directory != "" {
+				worktrees = append(worktrees, current)
+				current = Worktree{}
+			}
+			continue
+		}
+		name, value, _ := strings.Cut(field, " ")
+		switch name {
+		case "worktree":
+			current.Directory = value
+		case "branch":
+			current.Branch = strings.TrimPrefix(value, "refs/heads/")
+		case "detached":
+			current.Detached = true
+		case "bare":
+			current.Bare = true
+		case "locked":
+			current.Locked = true
+		case "prunable":
+			current.Prunable = true
+		}
+	}
+	return worktrees, nil
+}
+
 func Branch(ctx context.Context, dir string) (string, error) {
 	out, err := run(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
 	return strings.TrimSpace(out), err

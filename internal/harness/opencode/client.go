@@ -1,0 +1,341 @@
+package opencode
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/jfmainville/revhunk/internal/harness"
+)
+
+var _ harness.Client = Client{}
+
+type Client struct {
+	URL      string
+	Password string
+	HTTP     *http.Client
+}
+
+type session struct {
+	ID       string `json:"id"`
+	ParentID string `json:"parentID"`
+	Title    string `json:"title"`
+	Agent    string `json:"agent"`
+	Location struct {
+		Directory string `json:"directory"`
+	} `json:"location"`
+}
+
+func (s session) value() harness.Session {
+	return harness.Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, Agent: s.Agent, Directory: s.Location.Directory}
+}
+
+func (c Client) request(ctx context.Context, method, path string, body any, result any) error {
+	var input io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("encode OpenCode request: %w", err)
+		}
+		input = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.URL, "/")+path, input)
+	if err != nil {
+		return fmt.Errorf("create OpenCode request: %w", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.Password != "" {
+		req.SetBasicAuth("opencode", c.Password)
+	}
+	client := c.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("OpenCode request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if err != nil {
+			return fmt.Errorf("OpenCode returned %s: %w", resp.Status, err)
+		}
+		return fmt.Errorf("OpenCode returned %s: %s", resp.Status, strings.TrimSpace(string(data)))
+	}
+	if result != nil {
+		if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+			return fmt.Errorf("decode OpenCode response: %w", err)
+		}
+	}
+	return nil
+}
+
+func validDirectory(dir string) bool {
+	return filepath.IsAbs(dir) && filepath.Clean(dir) == dir
+}
+
+func sessionPath(id string) (string, error) {
+	if id == "" {
+		return "", errors.New("OpenCode session ID is empty")
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return "", errors.New("invalid OpenCode session ID")
+		}
+	}
+	return "/api/session/" + id, nil
+}
+
+func (c Client) checkedSession(ctx context.Context, dir, id string) (string, error) {
+	if !validDirectory(dir) {
+		return "", errors.New("worktree directory must be a clean absolute path")
+	}
+	path, err := sessionPath(id)
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		Data session `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, path, nil, &result); err != nil {
+		return "", err
+	}
+	if result.Data.ID != id || result.Data.Location.Directory != dir {
+		return "", errors.New("OpenCode session does not belong to this worktree")
+	}
+	return path, nil
+}
+
+func (c Client) Sessions(ctx context.Context, dir string) ([]harness.Session, error) {
+	if !validDirectory(dir) {
+		return nil, errors.New("worktree directory must be a clean absolute path")
+	}
+	var active struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/api/session/active", nil, &active); err != nil {
+		return nil, err
+	}
+	var result []harness.Session
+	cursor, seen := "", map[string]bool{}
+	for {
+		query := url.Values{"directory": {dir}, "archived": {"false"}, "limit": {"100"}}
+		if cursor != "" {
+			query = url.Values{"cursor": {cursor}}
+		}
+		var page struct {
+			Data   []session `json:"data"`
+			Cursor struct {
+				Next string `json:"next"`
+			} `json:"cursor"`
+		}
+		if err := c.request(ctx, http.MethodGet, "/api/session?"+query.Encode(), nil, &page); err != nil {
+			return nil, err
+		}
+		for _, s := range page.Data {
+			if s.ID == "" || s.Location.Directory != dir {
+				continue
+			}
+			item := s.value()
+			_, item.Running = active.Data[s.ID]
+			result = append(result, item)
+		}
+		cursor = page.Cursor.Next
+		if cursor == "" {
+			return result, nil
+		}
+		if seen[cursor] {
+			return nil, errors.New("OpenCode returned a repeated session cursor")
+		}
+		seen[cursor] = true
+	}
+}
+
+func (c Client) Create(ctx context.Context, dir, parent string) (harness.Session, error) {
+	if !validDirectory(dir) {
+		return harness.Session{}, errors.New("worktree directory must be a clean absolute path")
+	}
+	body := map[string]any{"location": map[string]string{"directory": dir}}
+	if parent != "" {
+		if _, err := c.checkedSession(ctx, dir, parent); err != nil {
+			return harness.Session{}, err
+		}
+		body["parentID"] = parent
+	}
+	var result struct {
+		Data session `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodPost, "/api/session", body, &result); err != nil {
+		return harness.Session{}, err
+	}
+	if result.Data.ID == "" || result.Data.Location.Directory != dir {
+		return harness.Session{}, errors.New("OpenCode created a session in an unexpected worktree")
+	}
+	return result.Data.value(), nil
+}
+
+func (c Client) Messages(ctx context.Context, dir, id string) ([]harness.Message, error) {
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Data []struct {
+			ID, Type, Text string
+			Content        []struct {
+				Type, Text, Name string
+				State            struct {
+					Status string `json:"status"`
+				} `json:"state"`
+			} `json:"content"`
+		} `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, path+"/message?limit=100&order=desc", nil, &result); err != nil {
+		return nil, err
+	}
+	messages := make([]harness.Message, 0, len(result.Data))
+	for i := len(result.Data) - 1; i >= 0; i-- {
+		m := result.Data[i]
+		text := m.Text
+		for _, part := range m.Content {
+			switch part.Type {
+			case "text":
+				text += part.Text
+			case "tool":
+				text += "\n" + part.Name + " · " + part.State.Status + "\n"
+			}
+		}
+		if text != "" {
+			messages = append(messages, harness.Message{ID: m.ID, Role: m.Type, Text: text})
+		}
+	}
+	return messages, nil
+}
+
+func (c Client) Prompt(ctx context.Context, dir, id, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("prompt is empty")
+	}
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return err
+	}
+	return c.request(ctx, http.MethodPost, path+"/prompt", map[string]string{"text": text, "delivery": "queue"}, nil)
+}
+
+func (c Client) Skills(ctx context.Context, dir string) ([]harness.Skill, error) {
+	if !validDirectory(dir) {
+		return nil, errors.New("worktree directory must be a clean absolute path")
+	}
+	query := url.Values{"location[directory]": {dir}}
+	var result struct {
+		Location struct {
+			Directory string `json:"directory"`
+		} `json:"location"`
+		Data []harness.Skill `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/api/skill?"+query.Encode(), nil, &result); err != nil {
+		return nil, err
+	}
+	if result.Location.Directory != dir {
+		return nil, errors.New("OpenCode returned skills for another worktree")
+	}
+	return result.Data, nil
+}
+
+func (c Client) ActivateSkill(ctx context.Context, dir, id, skill string) error {
+	if strings.TrimSpace(skill) == "" {
+		return errors.New("skill ID is empty")
+	}
+	if _, err := c.checkedSession(ctx, dir, id); err != nil {
+		return err
+	}
+	return c.request(ctx, http.MethodPost, "/api/experimental/session/"+id+"/skill", map[string]any{"id": skill, "resume": true}, nil)
+}
+
+func (c Client) Forms(ctx context.Context, dir, id string) ([]harness.Form, error) {
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Data []harness.Form `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, path+"/form", nil, &result); err != nil {
+		return nil, err
+	}
+	for _, form := range result.Data {
+		if form.SessionID != id {
+			return nil, errors.New("OpenCode returned a form for another session")
+		}
+	}
+	return result.Data, nil
+}
+
+func (c Client) ReplyForm(ctx context.Context, dir, id, form string, answer map[string]any) error {
+	if _, err := sessionPath(form); err != nil {
+		return err
+	}
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return err
+	}
+	return c.request(ctx, http.MethodPost, path+"/form/"+form+"/reply", map[string]any{"answer": answer}, nil)
+}
+
+func (c Client) Permissions(ctx context.Context, dir, id string) ([]harness.Permission, error) {
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Data []struct {
+			harness.Permission
+			SessionID string `json:"sessionID"`
+		} `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, path+"/permission", nil, &result); err != nil {
+		return nil, err
+	}
+	permissions := make([]harness.Permission, 0, len(result.Data))
+	for _, permission := range result.Data {
+		if permission.SessionID != id {
+			return nil, errors.New("OpenCode returned a permission for another session")
+		}
+		permissions = append(permissions, permission.Permission)
+	}
+	return permissions, nil
+}
+
+func (c Client) ReplyPermission(ctx context.Context, dir, id, permission, decision string) error {
+	if decision != "once" && decision != "always" && decision != "reject" {
+		return errors.New("invalid permission decision")
+	}
+	if _, err := sessionPath(permission); err != nil {
+		return err
+	}
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return err
+	}
+	return c.request(ctx, http.MethodPost, path+"/permission/"+permission+"/reply", map[string]string{"decision": decision}, nil)
+}
+
+func (c Client) Interrupt(ctx context.Context, dir, id string) error {
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return err
+	}
+	return c.request(ctx, http.MethodPost, path+"/interrupt", nil, nil)
+}

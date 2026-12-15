@@ -68,6 +68,38 @@ func byPath(files []review.File) map[string]review.File {
 	return m
 }
 
+func TestWorktrees(t *testing.T) {
+	dir := repo(t)
+	linked := filepath.Join(t.TempDir(), "another worktree")
+	detached := filepath.Join(t.TempDir(), "detached\nworktree")
+	git(t, dir, "worktree", "add", "-q", "-b", "other", linked)
+	git(t, dir, "worktree", "add", "-q", "--detach", detached, "HEAD")
+	git(t, dir, "worktree", "lock", "--reason", "in use", linked)
+	worktrees, err := Worktrees(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(worktrees) != 3 {
+		t.Fatalf("worktrees = %+v", worktrees)
+	}
+	byDir := map[string]Worktree{}
+	for _, tree := range worktrees {
+		byDir[tree.Directory] = tree
+	}
+	if tree := byDir[dir]; tree.Branch != "feature" || tree.Detached {
+		t.Fatalf("main worktree = %+v", tree)
+	}
+	if tree := byDir[linked]; tree.Branch != "other" || !tree.Locked {
+		t.Fatalf("linked worktree = %+v", tree)
+	}
+	if tree := byDir[detached]; !tree.Detached || tree.Branch != "" {
+		t.Fatalf("detached worktree = %+v", tree)
+	}
+	if _, err := Worktrees(context.Background(), t.TempDir()); err == nil {
+		t.Fatal("expected an error outside a repository")
+	}
+}
+
 func TestCommitsListsBranchCommitsNewestFirst(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "keep.go", "package keep\n\nfunc A() { _ = 1 }\n")
