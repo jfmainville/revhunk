@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sync"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
@@ -27,6 +29,11 @@ type JSON struct {
 
 func Open(path string) (*JSON, error) {
 	s := &JSON{path: path}
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	} else if err != nil {
+		return nil, err
+	}
 	err := s.change(func(st *state) bool {
 		missing := false
 		for _, comments := range st.Comments {
@@ -71,6 +78,17 @@ func (s *JSON) read() (state, error) {
 func (s *JSON) change(update func(*state) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return err
+	}
 	st, err := s.load()
 	if err != nil {
 		return err
