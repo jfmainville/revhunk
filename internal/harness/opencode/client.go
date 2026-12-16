@@ -37,6 +37,7 @@ type session struct {
 		Cache                    struct{ Read, Write int }
 	} `json:"tokens"`
 	Metadata map[string]json.RawMessage `json:"metadata"`
+	Time     struct{ Updated float64 }  `json:"time"`
 	Location struct {
 		Directory string `json:"directory"`
 	} `json:"location"`
@@ -49,7 +50,7 @@ func (s session) value() harness.Session {
 	if err := json.Unmarshal(s.Metadata["revhunk"], &metadata); err != nil {
 		metadata.Ref = ""
 	}
-	item := harness.Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, Agent: s.Agent, Product: "OpenCode", Directory: s.Location.Directory, Ref: metadata.Ref}
+	item := harness.Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, Agent: s.Agent, Product: "OpenCode", Directory: s.Location.Directory, Ref: metadata.Ref, UpdatedAt: int64(s.Time.Updated)}
 	if s.Model.ProviderID != "" && s.Model.ID != "" {
 		item.Model = s.Model.ProviderID + "/" + s.Model.ID
 		if s.Model.Variant != "" {
@@ -444,6 +445,27 @@ func (c Client) Messages(ctx context.Context, dir, id string) ([]harness.Message
 		}
 	}
 	return messages, nil
+}
+
+func (c Client) ContextTokens(ctx context.Context, dir, id string) (int, error) {
+	if _, err := c.checkedSession(ctx, dir, id); err != nil {
+		return 0, err
+	}
+	var result struct {
+		Data struct {
+			SessionID string `json:"sessionID"`
+			Window    struct {
+				Measured *int `json:"measured"`
+			} `json:"window"`
+		} `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/api/experimental/session/"+id+"/context/usage?topItems=1", nil, &result); err != nil {
+		return 0, err
+	}
+	if result.Data.SessionID != id || result.Data.Window.Measured == nil || *result.Data.Window.Measured < 0 {
+		return 0, errors.New("OpenCode returned invalid context usage")
+	}
+	return *result.Data.Window.Measured, nil
 }
 
 func (c Client) Changes(ctx context.Context, dir, id string) ([]harness.Change, error) {

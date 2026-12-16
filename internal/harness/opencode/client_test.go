@@ -31,7 +31,7 @@ func TestSessions(t *testing.T) {
 			if r.URL.Query().Get("directory") != "/repo" || r.URL.Query().Get("archived") != "false" {
 				t.Errorf("unexpected query %s", r.URL.RawQuery)
 			}
-			fmt.Fprint(w, `{"data":[{"id":"ses_parent","title":"task","agent":"build","model":{"providerID":"vendor","id":"model","variant":"fast"},"cost":1.2345,"tokens":{"input":1000,"output":200,"reasoning":30,"cache":{"read":40,"write":50}},"location":{"directory":"/repo"}},{"id":"ses_other","location":{"directory":"/other"}}],"cursor":{"next":"next"}}`)
+			fmt.Fprint(w, `{"data":[{"id":"ses_parent","title":"task","agent":"build","time":{"updated":1234567890},"model":{"providerID":"vendor","id":"model","variant":"fast"},"cost":1.2345,"tokens":{"input":1000,"output":200,"reasoning":30,"cache":{"read":40,"write":50}},"location":{"directory":"/repo"}},{"id":"ses_other","location":{"directory":"/other"}}],"cursor":{"next":"next"}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -42,7 +42,7 @@ func TestSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []harness.Session{{ID: "ses_parent", Title: "task", Agent: "build", Product: "OpenCode", Model: "vendor/model#fast", Directory: "/repo", UsageKnown: true, Usage: harness.Usage{Input: 1000, Output: 200, Reasoning: 30, CacheRead: 40, CacheWrite: 50, Cost: 1.2345}}, {ID: "ses_child", ParentID: "ses_parent", Agent: "explore", Product: "OpenCode", Directory: "/repo", Running: true}}
+	want := []harness.Session{{ID: "ses_parent", Title: "task", Agent: "build", Product: "OpenCode", Model: "vendor/model#fast", Directory: "/repo", UpdatedAt: 1234567890, UsageKnown: true, Usage: harness.Usage{Input: 1000, Output: 200, Reasoning: 30, CacheRead: 40, CacheWrite: 50, Cost: 1.2345}}, {ID: "ses_child", ParentID: "ses_parent", Agent: "explore", Product: "OpenCode", Directory: "/repo", Running: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("sessions = %+v, want %+v", got, want)
 	}
@@ -308,6 +308,55 @@ func TestMessagesAndPrompt(t *testing.T) {
 	}
 	if err := c.Prompt(context.Background(), "/repo", "../ses_1", "x"); err == nil {
 		t.Fatal("accepted invalid session ID")
+	}
+}
+
+func TestContextTokens(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, response string
+		want, status   int
+		wantErr        bool
+	}{
+		{name: "measured window not cumulative usage", response: `{"data":{"sessionID":"ses_1","estimatedTotal":250000,"window":{"measured":242000},"cache":{"session":{"cacheRead":41000000}}}}`, want: 242000},
+		{name: "empty window", response: `{"data":{"sessionID":"ses_1","window":{"measured":0}}}`},
+		{name: "missing measurement", response: `{"data":{"sessionID":"ses_1","window":{}}}`, wantErr: true},
+		{name: "wrong session", response: `{"data":{"sessionID":"ses_other","window":{"measured":42}}}`, wantErr: true},
+		{name: "negative measurement", response: `{"data":{"sessionID":"ses_1","window":{"measured":-1}}}`, wantErr: true},
+		{name: "invalid response", response: `not json`, wantErr: true},
+		{name: "endpoint unavailable", status: http.StatusServiceUnavailable, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/session/ses_1":
+					fmt.Fprint(w, `{"data":{"id":"ses_1","location":{"directory":"/repo"}}}`)
+				case "/api/experimental/session/ses_1/context/usage":
+					if r.URL.Query().Get("topItems") != "1" {
+						t.Errorf("unexpected query: %s", r.URL.RawQuery)
+					}
+					if tc.status != 0 {
+						w.WriteHeader(tc.status)
+					}
+					fmt.Fprint(w, tc.response)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			client := Client{URL: server.URL}
+			got, err := client.ContextTokens(context.Background(), "/repo", "ses_1")
+			if got != tc.want || (err != nil) != tc.wantErr {
+				t.Fatalf("ContextTokens = %d, %v; want %d, error %v", got, err, tc.want, tc.wantErr)
+			}
+			if _, err := client.ContextTokens(context.Background(), "/other", "ses_1"); err == nil {
+				t.Fatal("accepted another worktree")
+			}
+			if _, err := client.ContextTokens(context.Background(), "/repo", "../invalid"); err == nil {
+				t.Fatal("accepted an invalid session ID")
+			}
+		})
 	}
 }
 

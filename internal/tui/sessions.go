@@ -30,47 +30,63 @@ type sessionMetrics struct {
 	known                bool
 }
 
+type sessionContext struct {
+	tokens    int
+	updatedAt int64
+	running   bool
+}
+
+type promptActivity struct {
+	after uint64
+	until time.Time
+}
+
 type sessionsState struct {
-	connect                                                                         func(context.Context) (harness.Client, error)
-	worktrees                                                                       func(context.Context) ([]string, error)
-	createWorktree                                                                  func(context.Context, string, string) (string, error)
-	review                                                                          func(context.Context, string, string, string) (Model, error)
-	reference                                                                       func(context.Context, string) (string, error)
-	diff                                                                            func(context.Context, string, string, string, bool) ([]review.File, error)
-	resolve                                                                         func(context.Context, string, string) (string, error)
-	fallback                                                                        func(string) review.Agent
-	client                                                                          harness.Client
-	trees                                                                           []string
-	transcripts                                                                     map[int][]string
-	markdown                                                                        map[int]map[string][]string
-	directory                                                                       string
-	currentBranch                                                                   string
-	list                                                                            []harness.Session
-	metrics                                                                         map[string]sessionMetrics
-	selected                                                                        string
-	messages                                                                        []harness.Message
-	changes                                                                         []harness.Change
-	permissions                                                                     []harness.Permission
-	forms                                                                           []harness.Form
-	choices                                                                         []harness.Agent
-	choice                                                                          int
-	skills                                                                          []harness.Skill
-	skillsDir                                                                       string
-	skillsRequest                                                                   uint64
-	skillsLoading                                                                   bool
-	skillChoice                                                                     int
-	input                                                                           textarea.Model
-	drafts                                                                          map[string]string
-	typing, binding, creatingTree, loading, detailsLoading, metricsLoading, sending bool
-	deleteConfirm                                                                   bool
-	allHost                                                                         bool
-	scroll                                                                          int
-	generation                                                                      uint64
-	basePrefix                                                                      bool
+	connect                                                                                         func(context.Context) (harness.Client, error)
+	worktrees                                                                                       func(context.Context) ([]string, error)
+	createWorktree                                                                                  func(context.Context, string, string) (string, error)
+	review                                                                                          func(context.Context, string, string, string) (Model, error)
+	reference                                                                                       func(context.Context, string) (string, error)
+	diff                                                                                            func(context.Context, string, string, string, bool) ([]review.File, error)
+	resolve                                                                                         func(context.Context, string, string) (string, error)
+	fallback                                                                                        func(string) review.Agent
+	client                                                                                          harness.Client
+	trees                                                                                           []string
+	transcripts                                                                                     map[int][]string
+	markdown                                                                                        map[int]map[string][]string
+	directory                                                                                       string
+	currentBranch                                                                                   string
+	list                                                                                            []harness.Session
+	metrics                                                                                         map[string]sessionMetrics
+	contexts                                                                                        map[string]sessionContext
+	selected                                                                                        string
+	promptID                                                                                        string
+	promptRefresh                                                                                   map[string]promptActivity
+	loadRequest                                                                                     uint64
+	messages                                                                                        []harness.Message
+	changes                                                                                         []harness.Change
+	permissions                                                                                     []harness.Permission
+	forms                                                                                           []harness.Form
+	choices                                                                                         []harness.Agent
+	choice                                                                                          int
+	skills                                                                                          []harness.Skill
+	skillsDir                                                                                       string
+	skillsRequest                                                                                   uint64
+	skillsLoading                                                                                   bool
+	skillChoice                                                                                     int
+	input                                                                                           textarea.Model
+	drafts                                                                                          map[string]string
+	typing, binding, creatingTree, loading, detailsLoading, metricsLoading, contextLoading, sending bool
+	deleteConfirm                                                                                   bool
+	allHost                                                                                         bool
+	scroll                                                                                          int
+	generation                                                                                      uint64
+	basePrefix                                                                                      bool
 }
 
 type sessionsLoadedMsg struct {
 	generation    uint64
+	request       uint64
 	client        harness.Client
 	trees         []string
 	currentBranch string
@@ -82,6 +98,11 @@ type sessionMetricsMsg struct {
 	generation uint64
 	base       string
 	metrics    map[string]sessionMetrics
+}
+
+type sessionContextsMsg struct {
+	generation uint64
+	contexts   map[string]sessionContext
 }
 
 type sessionDetailsMsg struct {
@@ -118,6 +139,7 @@ type sessionActionMsg struct {
 	worktree         string
 	created          harness.Session
 	prompt           bool
+	startsAgent      bool
 	err              error
 }
 
@@ -157,7 +179,7 @@ func (m *Model) showSessions() tea.Cmd {
 	m.tab = tabSessions
 	m.resizeSessionInput()
 	m.sessions.generation++
-	m.sessions.loading, m.sessions.detailsLoading, m.sessions.metricsLoading = false, false, false
+	m.sessions.loading, m.sessions.detailsLoading, m.sessions.metricsLoading, m.sessions.contextLoading = false, false, false, false
 	return tea.Batch(m.loadSessions(), m.sessionsTick())
 }
 
@@ -168,7 +190,7 @@ func (m *Model) showReview() tea.Cmd {
 		return nil
 	}
 	m.sessions.generation++
-	m.sessions.loading, m.sessions.detailsLoading, m.sessions.metricsLoading = false, false, false
+	m.sessions.loading, m.sessions.detailsLoading, m.sessions.metricsLoading, m.sessions.contextLoading = false, false, false, false
 	m.resizeSessionInput()
 	m.rendered = map[int][]string{}
 	m.relayout()
@@ -185,11 +207,12 @@ func (m *Model) loadSessions() tea.Cmd {
 		return nil
 	}
 	m.sessions.loading = true
-	generation, client, connect, worktrees, reference, root, allHost := m.sessions.generation, m.sessions.client, m.sessions.connect, m.sessions.worktrees, m.sessions.reference, m.root, m.sessions.allHost
+	m.sessions.loadRequest++
+	generation, request, client, connect, worktrees, reference, root, allHost := m.sessions.generation, m.sessions.loadRequest, m.sessions.client, m.sessions.connect, m.sessions.worktrees, m.sessions.reference, m.root, m.sessions.allHost
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		msg := sessionsLoadedMsg{generation: generation, client: client}
+		msg := sessionsLoadedMsg{generation: generation, request: request, client: client}
 		if msg.client == nil {
 			msg.client, msg.err = connect(ctx)
 			if msg.err != nil {
@@ -307,6 +330,71 @@ func (m *Model) applySessionMetrics(msg sessionMetricsMsg) {
 	}
 }
 
+func (m *Model) loadSessionContexts() tea.Cmd {
+	if m.sessions.client == nil || m.sessions.contextLoading {
+		return nil
+	}
+	var pending []harness.Session
+	for _, session := range m.sessions.list {
+		cached, ok := m.sessions.contexts[session.ID]
+		if !ok || session.Running || cached.running || cached.updatedAt != session.UpdatedAt {
+			pending = append(pending, session)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	m.sessions.contextLoading = true
+	client, generation := m.sessions.client, m.sessions.generation
+	return func() tea.Msg {
+		type result struct {
+			id      string
+			context sessionContext
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		results := make(chan result, len(pending))
+		slots := make(chan struct{}, 8)
+		var workers sync.WaitGroup
+		for _, session := range pending {
+			workers.Go(func() {
+				select {
+				case slots <- struct{}{}:
+					defer func() { <-slots }()
+				case <-ctx.Done():
+					return
+				}
+				if tokens, err := client.ContextTokens(ctx, session.Directory, session.ID); err == nil {
+					results <- result{id: session.ID, context: sessionContext{tokens: tokens, running: session.Running, updatedAt: session.UpdatedAt}}
+				}
+			})
+		}
+		workers.Wait()
+		close(results)
+		contexts := make(map[string]sessionContext, len(pending))
+		for result := range results {
+			contexts[result.id] = result.context
+		}
+		return sessionContextsMsg{generation: generation, contexts: contexts}
+	}
+}
+
+func (m *Model) applySessionContexts(msg sessionContextsMsg) {
+	if msg.generation != m.sessions.generation {
+		return
+	}
+	m.sessions.contextLoading = false
+	m.sessions.contexts = maps.Clone(m.sessions.contexts)
+	if m.sessions.contexts == nil {
+		m.sessions.contexts = make(map[string]sessionContext)
+	}
+	for id, usage := range msg.contexts {
+		if slices.ContainsFunc(m.sessions.list, func(s harness.Session) bool { return s.ID == id }) {
+			m.sessions.contexts[id] = usage
+		}
+	}
+}
+
 func (m *Model) applySessions(msg sessionsLoadedMsg) tea.Cmd {
 	if msg.generation != m.sessions.generation {
 		return nil
@@ -315,6 +403,24 @@ func (m *Model) applySessions(msg sessionsLoadedMsg) tea.Cmd {
 	if msg.err != nil {
 		m.err = msg.err
 		return nil
+	}
+	refresh := false
+	if len(m.sessions.promptRefresh) > 0 {
+		m.sessions.promptRefresh = maps.Clone(m.sessions.promptRefresh)
+		for id, activity := range m.sessions.promptRefresh {
+			i := slices.IndexFunc(msg.list, func(s harness.Session) bool { return s.ID == id })
+			if msg.request > activity.after && (i < 0 || msg.list[i].Running || !now().Before(activity.until)) {
+				delete(m.sessions.promptRefresh, id)
+				continue
+			}
+			if msg.request <= activity.after {
+				refresh = true
+			}
+			if i >= 0 {
+				msg.list = slices.Clone(msg.list)
+				msg.list[i].Running = true
+			}
+		}
 	}
 	m.sessions.client, m.sessions.trees, m.sessions.list, m.sessions.currentBranch = msg.client, msg.trees, msg.list, msg.currentBranch
 	if !slices.Contains(msg.trees, m.sessions.directory) && len(msg.trees) > 0 {
@@ -348,7 +454,11 @@ func (m *Model) applySessions(msg sessionsLoadedMsg) tea.Cmd {
 		}
 	}
 	m.svc = m.svc.WithAgent(m.sessionReviewAgent(msg.client, m.root, m.reviewRef))
-	return tea.Batch(m.loadSessionDetails(), m.loadSessionMetrics())
+	var reload tea.Cmd
+	if refresh {
+		reload = m.loadSessions()
+	}
+	return tea.Batch(m.loadSessionDetails(), m.loadSessionMetrics(), m.loadSessionContexts(), reload)
 }
 
 func (m Model) selectedSession() (harness.Session, bool) {
@@ -653,12 +763,12 @@ func (m *Model) sendSessionPrompt(session harness.Session, text string) tea.Cmd 
 		return nil
 	}
 	client, generation := m.sessions.client, m.sessions.generation
-	m.sessions.sending, m.err = true, nil
+	m.sessions.sending, m.err, m.sessions.promptID = true, nil, session.ID
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		return sessionActionMsg{
-			generation: generation, id: session.ID, text: text, notice: "prompt queued", prompt: true,
+			generation: generation, id: session.ID, text: text, notice: "prompt queued", prompt: true, startsAgent: true,
 			err: client.Prompt(ctx, session.Directory, session.ID, text),
 		}
 	}
@@ -694,6 +804,9 @@ func (m *Model) sendSessionInput() tea.Cmd {
 	}
 	forms := slices.Clone(m.sessions.forms)
 	m.sessions.sending = true
+	if !binding && len(forms) == 0 && !strings.HasPrefix(text, "/skill ") {
+		m.sessions.promptID = session.ID
+	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -749,6 +862,7 @@ func (m *Model) sendSessionInput() tea.Cmd {
 			msg.err = client.ActivateSkill(ctx, session.Directory, session.ID, skills[i].ID)
 			msg.notice = "skill activated"
 		} else {
+			msg.startsAgent = true
 			msg.err = client.Prompt(ctx, session.Directory, session.ID, text)
 		}
 		return msg
@@ -949,6 +1063,20 @@ func (m *Model) openSessionReview() tea.Cmd {
 }
 
 func (m *Model) applySessionAction(msg sessionActionMsg) tea.Cmd {
+	if msg.id != "" && msg.id == m.sessions.promptID {
+		m.sessions.promptID = ""
+	}
+	if msg.startsAgent && msg.err == nil {
+		if i := slices.IndexFunc(m.sessions.list, func(s harness.Session) bool { return s.ID == msg.id }); i >= 0 {
+			m.sessions.list = slices.Clone(m.sessions.list)
+			m.sessions.list[i].Running = true
+			m.sessions.promptRefresh = maps.Clone(m.sessions.promptRefresh)
+			if m.sessions.promptRefresh == nil {
+				m.sessions.promptRefresh = map[string]promptActivity{}
+			}
+			m.sessions.promptRefresh[msg.id] = promptActivity{after: m.sessions.loadRequest, until: now().Add(2 * time.Second)}
+		}
+	}
 	if msg.generation != m.sessions.generation {
 		m.sessions.sending = false
 		if msg.err != nil {
@@ -959,6 +1087,9 @@ func (m *Model) applySessionAction(msg sessionActionMsg) tea.Cmd {
 			if msg.id == m.sessions.selected && strings.TrimSpace(m.sessions.input.Value()) == msg.text {
 				m.sessions.input.Reset()
 			}
+		}
+		if msg.startsAgent && msg.err == nil && (m.tab == tabSessions || m.tab == tabAgent && m.reviewRef != "") {
+			return m.loadSessions()
 		}
 		return nil
 	}
@@ -1037,11 +1168,15 @@ func (m *Model) applySessionAction(msg sessionActionMsg) tea.Cmd {
 			delete(m.sessions.drafts, msg.id)
 		}
 	}
+	var details tea.Cmd
 	if msg.id == m.sessions.selected {
 		m.sessions.detailsLoading = false
-		return m.loadSessionDetails()
+		details = m.loadSessionDetails()
 	}
-	return nil
+	if msg.startsAgent {
+		return tea.Batch(details, m.loadSessions())
+	}
+	return details
 }
 
 func (m Model) applyWorktreeReview(msg worktreeReviewMsg) (tea.Model, tea.Cmd) {
@@ -1068,7 +1203,7 @@ func (m Model) applyWorktreeReview(msg worktreeReviewMsg) (tea.Model, tea.Cmd) {
 	}
 	next.tab = tabAgent
 	next.sessions.generation++
-	next.sessions.loading, next.sessions.detailsLoading, next.sessions.metricsLoading = false, false, false
+	next.sessions.loading, next.sessions.detailsLoading, next.sessions.metricsLoading, next.sessions.contextLoading = false, false, false, false
 	next.resizeSessionInput()
 	next.relayout()
 	load := next.loadSessions()
@@ -1238,7 +1373,7 @@ func (m Model) updateSessions(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case is(key, k.NextFilter):
 		m.sessions.allHost = !m.sessions.allHost
 		m.sessions.generation++
-		m.sessions.loading, m.sessions.detailsLoading, m.sessions.metricsLoading = false, false, false
+		m.sessions.loading, m.sessions.detailsLoading, m.sessions.metricsLoading, m.sessions.contextLoading = false, false, false, false
 		m.sessions.selected = ""
 		m.sessions.metrics = nil
 		m.sessions.messages, m.sessions.changes, m.sessions.permissions, m.sessions.forms = nil, nil, nil, nil
@@ -1479,32 +1614,54 @@ func (m Model) sessionLines() []string {
 	nameW, descW, productW, modelW, repoW, branchW, addW, delW, tokensW, costW := 5, 11, 7, 5, 10, 6, 1, 1, 6, 4
 	for _, session := range visible {
 		nameW = max(nameW, min(lipgloss.Width(ansi.Strip(session.Agent)), 18))
-		descW = max(descW, min(lipgloss.Width(ansi.Strip(session.Title)), min(32, max(16, m.width/5))))
+		descW = max(descW, min(lipgloss.Width(ansi.Strip(session.Title)), 48))
 		productW = max(productW, min(lipgloss.Width(ansi.Strip(session.Product)), 12))
-		modelW = max(modelW, min(lipgloss.Width(ansi.Strip(session.Model)), 28))
-		repoW = max(repoW, min(lipgloss.Width(ansi.Strip(filepath.Base(session.Directory))), 18))
-		branchW = max(branchW, min(lipgloss.Width(ansi.Strip(m.sessionBranch(session))), 20))
+		modelW = max(modelW, min(lipgloss.Width(ansi.Strip(session.Model)), 24))
+		repoW = max(repoW, min(lipgloss.Width(ansi.Strip(filepath.Base(session.Directory))), 32))
+		branchW = max(branchW, min(lipgloss.Width(ansi.Strip(m.sessionBranch(session))), 36))
 		if metric, ok := m.sessions.metrics[session.ID]; ok && metric.known {
 			addW = max(addW, len(fmt.Sprintf("+%d", metric.additions)))
 			delW = max(delW, len(fmt.Sprintf("-%d", metric.deletions)))
 		}
+		if usage, ok := m.sessions.contexts[session.ID]; ok {
+			tokensW = max(tokensW, len(formatUsage(usage.tokens)))
+		}
 		if session.UsageKnown {
-			u := session.Usage
-			tokensW = max(tokensW, len(formatUsage(u.Input+u.Output+u.Reasoning+u.CacheRead+u.CacheWrite)))
-			costW = max(costW, len(fmt.Sprintf("$%.2f", u.Cost)))
+			costW = max(costW, len(fmt.Sprintf("$%.2f", session.Usage.Cost)))
 		}
 	}
 	available := max(m.width-24, 0)
 	total := func() int { return nameW + descW + productW + modelW + repoW + branchW + addW + delW + tokensW + costW }
+	for total() > available && modelW > 12 {
+		modelW--
+	}
+	for total() > available {
+		reduced := false
+		for _, column := range []struct {
+			width *int
+			min   int
+		}{{&descW, 11}, {&repoW, 10}, {&branchW, 6}} {
+			if total() > available && *column.width > column.min {
+				*column.width--
+				reduced = true
+			}
+		}
+		if !reduced {
+			break
+		}
+	}
 	for _, column := range []struct {
 		width *int
 		min   int
-	}{{&modelW, 12}, {&branchW, 6}, {&repoW, 6}, {&nameW, 5}, {&productW, 7}, {&descW, 11}, {&tokensW, 6}, {&costW, 4}} {
+	}{{&nameW, 5}, {&productW, 7}, {&tokensW, 6}, {&costW, 4}} {
 		for total() > available && *column.width > column.min {
 			*column.width--
 		}
 	}
-	modelW += max(available-total(), 0)
+	extra := max(available-total(), 0)
+	descW += (extra + 2) / 3
+	repoW += (extra + 1) / 3
+	branchW += extra / 3
 	columns := func(base lipgloss.Style, lead, name, description, repository, branch, add, del, product, model, tokens, cost string) string {
 		dim, gap := base.Foreground(colorDim), base.Render("  ")
 		return lead + cell(name, nameW, false, base) + gap + cell(description, descW, false, dim) + gap +
@@ -1548,13 +1705,14 @@ func (m Model) sessionLines() []string {
 		if metric, ok := m.sessions.metrics[session.ID]; ok && metric.known {
 			additions, deletions = fmt.Sprintf("+%d", metric.additions), fmt.Sprintf("-%d", metric.deletions)
 		}
+		if usage, ok := m.sessions.contexts[session.ID]; ok {
+			tokens = formatUsage(usage.tokens)
+		}
 		if session.UsageKnown {
-			u := session.Usage
-			tokens = formatUsage(u.Input + u.Output + u.Reasoning + u.CacheRead + u.CacheWrite)
-			cost = fmt.Sprintf("$%.2f", u.Cost)
+			cost = fmt.Sprintf("$%.2f", session.Usage.Cost)
 		}
 		mark := "○"
-		if session.Running {
+		if session.Running || session.ID == m.sessions.promptID {
 			mark = spinnerFrames[m.spin%len(spinnerFrames)]
 		}
 		blank := base.Render(strings.Repeat(" ", max(m.width-2, 0)))

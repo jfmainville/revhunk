@@ -5,6 +5,7 @@ import "context"
 type Session struct {
 	ID, ParentID, Title, Agent, Product, Model, Directory, Ref string
 	Usage                                                      Usage
+	UpdatedAt                                                  int64
 	UsageKnown, Running                                        bool
 }
 
@@ -58,6 +59,7 @@ type Client interface {
 	Agents(context.Context, string) ([]Agent, error)
 	Bind(context.Context, string, string, string) error
 	Messages(context.Context, string, string) ([]Message, error)
+	ContextTokens(context.Context, string, string) (int, error)
 	Changes(context.Context, string, string) ([]Change, error)
 	Prompt(context.Context, string, string, string) error
 	Skills(context.Context, string) ([]Skill, error)

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -22,6 +23,8 @@ type fakeHarness struct {
 	skillsDirs                                   []string
 	skillsErr                                    error
 	messages                                     map[string][]harness.Message
+	contexts                                     map[string]int
+	contextErr                                   error
 	changes                                      []harness.Change
 	permissions                                  []harness.Permission
 	forms                                        []harness.Form
@@ -84,6 +87,9 @@ func (f *fakeHarness) Bind(_ context.Context, dir, id, ref string) error {
 }
 func (f *fakeHarness) Messages(_ context.Context, _, id string) ([]harness.Message, error) {
 	return f.messages[id], f.err
+}
+func (f *fakeHarness) ContextTokens(_ context.Context, _, id string) (int, error) {
+	return f.contexts[id], f.contextErr
 }
 func (f *fakeHarness) Changes(context.Context, string, string) ([]harness.Change, error) {
 	return f.changes, f.err
@@ -267,20 +273,23 @@ func TestAgentTableLayoutAndMouseRows(t *testing.T) {
 	}
 }
 
-func TestAgentDescriptionWidthIsLimited(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: strings.Repeat("long description ", 20), Directory: "/repo", Ref: "refs/heads/feature"}}}
+func TestAgentTableBalancesLongColumns(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: strings.Repeat("description ", 10), Directory: "/" + strings.Repeat("repository", 5), Ref: "refs/heads/" + strings.Repeat("branch", 10), Model: strings.Repeat("model", 10)}}}
 	m := sessionsModel(t, f)
-	for _, width := range []int{120, 200} {
-		m.width = width
+	for _, tc := range []struct{ width, description, repository, branch int }{{120, 25, 12, 12}, {200, 40, 25, 25}} {
+		m.width = tc.width
 		lines := m.sessionLines()
 		header := ansi.Strip(lines[0])
-		description := strings.Index(header, "description")
-		repository := strings.Index(header, "repository")
-		if description < 0 || repository < 0 || lipgloss.Width(header[description:repository]) > min(32, width/5)+2 {
-			t.Fatalf("description column too wide at %d: %q", width, header)
+		desc, repo, branch := strings.Index(header, "description"), strings.Index(header, "repository"), strings.Index(header, "branch")
+		add, model, tokens := strings.Index(header, "+"), strings.Index(header, "model"), strings.Index(header, "tokens")
+		if desc < 0 || repo < 0 || branch < 0 || add < 0 || model < 0 || tokens < 0 {
+			t.Fatalf("missing column at %d: %q", tc.width, header)
 		}
-		if got := lipgloss.Width(lines[2]); got != width-2 {
-			t.Fatalf("row width = %d, want %d", got, width-2)
+		if repo-desc-2 < tc.description || branch-repo-2 < tc.repository || add-branch-2 < tc.branch || tokens-model-2 > 24 {
+			t.Fatalf("unbalanced columns at %d: %q", tc.width, header)
+		}
+		if got := lipgloss.Width(lines[2]); got != tc.width-2 {
+			t.Fatalf("row width = %d, want %d", got, tc.width-2)
 		}
 	}
 }
@@ -482,6 +491,89 @@ func TestAgentPromptModalRejectsEmptyAndCancels(t *testing.T) {
 	}
 }
 
+func TestAgentPromptUpdatesActivityUntilFreshStatus(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}, {ID: "two", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := sessionsModel(t, f)
+	staleCmd := m.loadSessions()
+	if staleCmd == nil {
+		t.Fatal("expected an in-flight session refresh")
+	}
+	stale := staleCmd().(sessionsLoadedMsg)
+	m = pressRun(t, m, "p")
+	m = typeText(t, m, "start work")
+	m, cmd := press(t, m, "ctrl+s")
+	if cmd == nil || !strings.Contains(ansi.Strip(m.sessionLines()[2]), spinnerFrames[m.spin%len(spinnerFrames)]) || strings.Contains(ansi.Strip(m.sessionLines()[5]), spinnerFrames[m.spin%len(spinnerFrames)]) {
+		t.Fatal("only the prompted agent should show activity while submitting")
+	}
+	m.applySessionAction(cmd().(sessionActionMsg))
+	if !m.sessions.list[0].Running || m.sessions.promptID != "" {
+		t.Fatal("accepted prompt should show activity until refreshed")
+	}
+	m.applySessions(stale)
+	if !m.sessions.list[0].Running || !m.sessions.loading || m.sessions.loadRequest <= stale.request {
+		t.Fatal("an older idle snapshot should preserve activity and trigger a fresh refresh")
+	}
+	fresh := sessionsLoadedMsg{generation: m.sessions.generation, request: m.sessions.loadRequest, client: f, trees: []string{"/repo", "/repo-other"}, list: slices.Clone(f.list)}
+	fresh.list[0].Running = true
+	m.applySessions(fresh)
+	if !m.sessions.list[0].Running || len(m.sessions.promptRefresh) != 0 {
+		t.Fatal("fresh running status should replace the optimistic status")
+	}
+	fresh.request++
+	fresh.list[0].Running = false
+	m.applySessions(fresh)
+	if m.sessions.list[0].Running {
+		t.Fatal("completed agent should return to idle")
+	}
+}
+
+func TestAgentPromptIdleEventuallyClearsActivity(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := sessionsModel(t, f)
+	previous, current := now, clock
+	now = func() time.Time { return current }
+	t.Cleanup(func() { now = previous })
+	cmd := m.sendSessionPrompt(m.sessions.list[0], "start work")
+	m.applySessionAction(cmd().(sessionActionMsg))
+	fresh := sessionsLoadedMsg{generation: m.sessions.generation, request: m.sessions.loadRequest, client: f, trees: []string{"/repo", "/repo-other"}, list: slices.Clone(f.list)}
+	m.applySessions(fresh)
+	if !m.sessions.list[0].Running || m.sessions.loading {
+		t.Fatal("an immediate idle response should retain activity without a busy refresh loop")
+	}
+	current = current.Add(3 * time.Second)
+	fresh.request++
+	m.applySessions(fresh)
+	if m.sessions.list[0].Running || len(m.sessions.promptRefresh) != 0 {
+		t.Fatal("an agent that never becomes active should return to idle")
+	}
+}
+
+func TestAgentPromptFailureClearsActivity(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := sessionsModel(t, f)
+	f.err = errors.New("unavailable")
+	cmd := m.sendSessionPrompt(m.sessions.list[0], "start work")
+	m.applySessionAction(cmd().(sessionActionMsg))
+	if m.sessions.promptID != "" || m.sessions.list[0].Running || len(m.sessions.promptRefresh) != 0 {
+		t.Fatal("failed prompt should not leave the agent running")
+	}
+}
+
+func TestReviewPromptUpdatesAgentActivity(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := sessionsModel(t, f)
+	m.tab = tabAgent
+	m.sessions.input.SetValue("start work")
+	cmd := m.sendSessionInput()
+	if cmd == nil || m.sessions.promptID != "one" {
+		t.Fatal("review prompt should mark the target as submitting")
+	}
+	m.applySessionAction(cmd().(sessionActionMsg))
+	if !m.sessions.list[0].Running {
+		t.Fatal("accepted review prompt should mark the agent running")
+	}
+}
+
 func TestAgentPromptFailurePreservesText(t *testing.T) {
 	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
 	m := pressRun(t, sessionsModel(t, f), "p")
@@ -570,9 +662,9 @@ func TestSessionDeleteRequiresConfirmation(t *testing.T) {
 }
 
 func TestSessionUsageAndFileTotals(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature", Model: "anthropic/claude-sonnet", UsageKnown: true, Usage: harness.Usage{Input: 1200, Output: 300, Cost: 0.0242}}}, messages: map[string][]harness.Message{"one": {{Role: "assistant", Text: "working"}}}}
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature", Model: "anthropic/claude-sonnet", UsageKnown: true, Usage: harness.Usage{Input: 762, Output: 44391, Reasoning: 19011, CacheRead: 41093167, CacheWrite: 258380, Cost: 0.0242}}}, contexts: map[string]int{"one": 242000}, messages: map[string][]harness.Message{"one": {{Role: "assistant", Text: "working"}}}}
 	m := sessionsModel(t, f)
-	if got := screen(m); !strings.Contains(got, "anthropic/claude-sonnet") || !strings.Contains(got, "2k") || !strings.Contains(got, "$0.02") {
+	if got := screen(m); !strings.Contains(got, "anthropic/claude-sonnet") || !strings.Contains(got, "242k") || strings.Contains(got, "42M") || !strings.Contains(got, "$0.02") {
 		t.Fatalf("usage table = %q", got)
 	}
 	if got := m.sessionsStatus(); strings.Contains(got, "anthropic/") || strings.Contains(got, "$0.02") {
@@ -582,6 +674,39 @@ func TestSessionUsageAndFileTotals(t *testing.T) {
 	transcript := strings.Join(m.sessionTranscript(m.width-m.sessionWidth()-2), "\n")
 	if !strings.Contains(transcript, "a.go") || strings.Contains(transcript, "-old") || strings.Contains(transcript, "+new") {
 		t.Fatalf("conversation should show totals only: %q", transcript)
+	}
+}
+
+func TestSessionContextRefreshRetainsLastMeasurement(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature", UpdatedAt: 1}}, contexts: map[string]int{"one": 242000}}
+	m := sessionsModel(t, f)
+	if got := m.sessions.contexts["one"].tokens; got != 242000 || m.loadSessionContexts() != nil {
+		t.Fatalf("initial context = %d or idle context unnecessarily refreshed", got)
+	}
+	m.sessions.list[0].Running = true
+	f.contexts["one"] = 245000
+	cmd := m.loadSessionContexts()
+	if cmd == nil || m.loadSessionContexts() != nil || m.sessions.contexts["one"].tokens != 242000 {
+		t.Fatal("running refresh should retain the last value and avoid overlapping requests")
+	}
+	m.applySessionContexts(cmd().(sessionContextsMsg))
+	if got := m.sessions.contexts["one"]; got.tokens != 245000 || !got.running {
+		t.Fatalf("running context = %+v", got)
+	}
+	m.sessions.list[0].Running = false
+	f.contextErr = errors.New("temporary error")
+	m.applySessionContexts(m.loadSessionContexts()().(sessionContextsMsg))
+	if m.sessions.contexts["one"].tokens != 245000 {
+		t.Fatal("a failed refresh should retain the last measurement")
+	}
+	f.contextErr, f.contexts["one"] = nil, 247000
+	m.applySessionContexts(m.loadSessionContexts()().(sessionContextsMsg))
+	if got := m.sessions.contexts["one"]; got.tokens != 247000 || got.running || m.loadSessionContexts() != nil {
+		t.Fatalf("final idle context = %+v", got)
+	}
+	m.sessions.list[0].UpdatedAt++
+	if m.loadSessionContexts() == nil {
+		t.Fatal("a changed idle session should refresh its context")
 	}
 }
 

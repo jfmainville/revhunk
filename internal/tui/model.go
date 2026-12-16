@@ -488,6 +488,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sessionMetricsMsg:
 		m.applySessionMetrics(msg)
 		return m, nil
+	case sessionContextsMsg:
+		m.applySessionContexts(msg)
+		return m, nil
 	case sessionTickMsg:
 		if uint64(msg) != m.sessions.generation || (m.tab != tabSessions && !(m.tab == tabAgent && m.reviewRef != "")) {
 			return m, nil
