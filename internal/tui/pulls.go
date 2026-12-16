@@ -19,6 +19,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/jfmainville/revhunk/internal/harness"
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
@@ -113,6 +114,8 @@ const (
 	modalAgents
 	modalTarget
 	modalLocalBase
+	modalSessionQuestion
+	modalSessionPrompt
 )
 
 type modalState struct {
@@ -123,6 +126,7 @@ type modalState struct {
 	pr          review.PullRequest
 	thread      review.Thread
 	note        review.Note
+	session     harness.Session
 	labels      []string
 	fields      []textinput.Model
 	area        textarea.Model
@@ -759,6 +763,8 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 		}
 		d.labels, d.fields = []string{"search"}, []textinput.Model{newField("", w-12)}
 		d.options, d.loading = slices.Clone(d.picked), true
+	case modalSessionPrompt:
+		d.title, d.hasArea = "send a prompt to the agent", true
 	case modalComment:
 		d.title, d.hasArea = fmt.Sprintf("comment on #%d", pr.Number), true
 	case modalURL:
@@ -1133,11 +1139,11 @@ func (m Model) dropdownLines() []string {
 		if d.expanded && d.focus == n {
 			arrow = iconDropdownOpen
 		}
-		shown := cmp.Or(dr.value(), "default branch")
+		shown, width := cmp.Or(dr.value(), "default branch"), dr.width()
 		if n > 0 {
 			lines = append(lines, "")
 		}
-		lines = append(lines, " "+labelStyle.Render(fmt.Sprintf("%-10s", dr.name))+" "+value.Render(fmt.Sprintf(" %-*s%s ", dr.width()-2, shown, arrow)))
+		lines = append(lines, " "+labelStyle.Render(fmt.Sprintf("%-10s", dr.name))+" "+value.Render(fmt.Sprintf(" %-*s%s ", width-2, shown, arrow)))
 	}
 	return append(lines, "")
 }
@@ -1148,27 +1154,30 @@ func (m Model) dropdownList() string {
 		return ""
 	}
 	dr := d.drops[d.focus]
+	width := dr.width()
 	var items []string
 	if dr.searchable {
 		search := "/ press / to filter"
 		if dr.filtering {
 			search = "/ " + dr.query + "▏"
 		}
-		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", dr.width(), search)))
+		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", width, ansi.Truncate(search, width, "…"))))
 	}
 	matches := dr.matches()
 	choice := slices.Index(matches, dr.choice)
 	top := max(choice-dropdownRows+1, 0)
 	visible := matches[top:min(top+dropdownRows, len(matches))]
 	if len(visible) == 0 {
-		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", dr.width(), "no branches match")))
+		message := "no branches match"
+		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", width, ansi.Truncate(message, width, "…"))))
 	}
 	for _, index := range visible {
 		style, mark := lipgloss.NewStyle().Foreground(colorForeground).Background(colorPanel), "  "
 		if index == dr.choice {
 			style, mark = lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorPrimary), iconCollapsed+" "
 		}
-		items = append(items, style.Render(fmt.Sprintf("%-*s", dr.width(), mark+dr.choices[index])))
+		text := ansi.Truncate(ansi.Strip(mark+dr.choices[index]), width, "…")
+		items = append(items, style.Render(text+strings.Repeat(" ", max(width-lipgloss.Width(text), 0))))
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorPrimary).BorderBackground(colorPanel).Render(strings.Join(items, "\n"))
 }
@@ -1292,7 +1301,7 @@ func (d *modalState) field() int {
 }
 
 func (d *modalState) dropdown() bool {
-	return (d.hasArea || d.kind == modalTarget || d.kind == modalLocalBase) && len(d.drops) > 0
+	return (d.hasArea || d.kind == modalTarget || d.kind == modalLocalBase) && d.kind != modalSessionQuestion && len(d.drops) > 0
 }
 
 func (d *modalState) setFocus(i int) tea.Cmd {
@@ -1478,10 +1487,12 @@ func quote(n review.Note) string {
 
 func (m Model) saveModal() (tea.Model, tea.Cmd) {
 	d, host := m.modal, m.host
-	for _, dr := range d.drops {
-		if dr.searchable && len(dr.matches()) == 0 {
-			m.warning = "no branches match"
-			return m, nil
+	if d.kind == modalCreate || d.kind == modalTarget || d.kind == modalLocalBase {
+		for _, dr := range d.drops {
+			if dr.searchable && len(dr.matches()) == 0 {
+				m.warning = "no branches match"
+				return m, nil
+			}
 		}
 	}
 	body := strings.TrimSpace(d.area.Value())
@@ -1493,6 +1504,34 @@ func (m Model) saveModal() (tea.Model, tea.Cmd) {
 	var notice string
 	var action func(context.Context) error
 	switch d.kind {
+	case modalSessionPrompt:
+		if m.sessions.sending {
+			m.warning = "wait for the current agent request"
+			return m, nil
+		}
+		m.modal = modalState{}
+		return m, m.sendSessionPrompt(d.session, body)
+	case modalSessionQuestion:
+		answer, err := formAnswer(m.sessions.forms[0], strings.TrimSpace(d.area.Value()))
+		if err != nil {
+			m.warning = err.Error()
+			return m, nil
+		}
+		form := m.sessions.forms[0]
+		session, selected := m.selectedSession()
+		client, generation := m.sessions.client, m.sessions.generation
+		if !selected || client == nil {
+			m.warning = "select a session before answering"
+			return m, nil
+		}
+		m.modal = modalState{}
+		m.sessions.sending = true
+		return m, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			err := client.ReplyForm(ctx, session.Directory, session.ID, form.ID, answer)
+			return sessionActionMsg{generation: generation, id: session.ID, notice: "question answered", err: err}
+		}
 	case modalCreate:
 		title, description := strings.TrimSpace(d.headline.Value()), body
 		if title == "" {
@@ -1827,7 +1866,7 @@ func (p pullsState) render(body string, width int) []string {
 	if lines, ok := p.markdown[key]; ok {
 		return lines
 	}
-	lines := renderMarkdown(body, max(width, 10))
+	lines := renderMarkdown(body, max(width, 10), false)
 	if p.markdown != nil {
 		p.markdown[key] = lines
 	}

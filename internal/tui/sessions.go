@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -22,39 +25,63 @@ import (
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
+type sessionMetrics struct {
+	additions, deletions int
+	known                bool
+}
+
 type sessionsState struct {
-	connect                                                         func(context.Context) (harness.Client, error)
-	worktrees                                                       func(context.Context) ([]string, error)
-	createWorktree                                                  func(context.Context, string, string) (string, error)
-	review                                                          func(context.Context, string, string, string) (Model, error)
-	reference                                                       func(context.Context, string) (string, error)
-	resolve                                                         func(context.Context, string, string) (string, error)
-	fallback                                                        func(string) review.Agent
-	client                                                          harness.Client
-	trees                                                           []string
-	directory                                                       string
-	list                                                            []harness.Session
-	selected                                                        string
-	messages                                                        []harness.Message
-	changes                                                         []harness.Change
-	permissions                                                     []harness.Permission
-	forms                                                           []harness.Form
-	choices                                                         []harness.Agent
-	choice                                                          int
-	input                                                           textarea.Model
-	drafts                                                          map[string]string
-	typing, binding, creatingTree, loading, detailsLoading, sending bool
-	conversationFocus                                               bool
-	scroll                                                          int
-	generation                                                      uint64
+	connect                                                                         func(context.Context) (harness.Client, error)
+	worktrees                                                                       func(context.Context) ([]string, error)
+	createWorktree                                                                  func(context.Context, string, string) (string, error)
+	review                                                                          func(context.Context, string, string, string) (Model, error)
+	reference                                                                       func(context.Context, string) (string, error)
+	diff                                                                            func(context.Context, string, string, string, bool) ([]review.File, error)
+	resolve                                                                         func(context.Context, string, string) (string, error)
+	fallback                                                                        func(string) review.Agent
+	client                                                                          harness.Client
+	trees                                                                           []string
+	transcripts                                                                     map[int][]string
+	markdown                                                                        map[int]map[string][]string
+	directory                                                                       string
+	currentBranch                                                                   string
+	list                                                                            []harness.Session
+	metrics                                                                         map[string]sessionMetrics
+	selected                                                                        string
+	messages                                                                        []harness.Message
+	changes                                                                         []harness.Change
+	permissions                                                                     []harness.Permission
+	forms                                                                           []harness.Form
+	choices                                                                         []harness.Agent
+	choice                                                                          int
+	skills                                                                          []harness.Skill
+	skillsDir                                                                       string
+	skillsRequest                                                                   uint64
+	skillsLoading                                                                   bool
+	skillChoice                                                                     int
+	input                                                                           textarea.Model
+	drafts                                                                          map[string]string
+	typing, binding, creatingTree, loading, detailsLoading, metricsLoading, sending bool
+	deleteConfirm                                                                   bool
+	allHost                                                                         bool
+	scroll                                                                          int
+	generation                                                                      uint64
+	basePrefix                                                                      bool
 }
 
 type sessionsLoadedMsg struct {
+	generation    uint64
+	client        harness.Client
+	trees         []string
+	currentBranch string
+	list          []harness.Session
+	err           error
+}
+
+type sessionMetricsMsg struct {
 	generation uint64
-	client     harness.Client
-	trees      []string
-	list       []harness.Session
-	err        error
+	base       string
+	metrics    map[string]sessionMetrics
 }
 
 type sessionDetailsMsg struct {
@@ -75,6 +102,13 @@ type sessionAgentsMsg struct {
 	err        error
 }
 
+type sessionSkillsMsg struct {
+	request       uint64
+	id, directory string
+	skills        []harness.Skill
+	err           error
+}
+
 type sessionTickMsg uint64
 
 type sessionActionMsg struct {
@@ -83,6 +117,7 @@ type sessionActionMsg struct {
 	boundRef         string
 	worktree         string
 	created          harness.Session
+	prompt           bool
 	err              error
 }
 
@@ -98,10 +133,12 @@ type reviewConnectMsg struct {
 	err       error
 }
 
-func (m Model) WithHarness(connect func(context.Context) (harness.Client, error), worktrees func(context.Context) ([]string, error), createWorktree func(context.Context, string, string) (string, error), reference func(context.Context, string) (string, error), resolve func(context.Context, string, string) (string, error), openReview func(context.Context, string, string, string) (Model, error), fallback func(string) review.Agent) Model {
+func (m Model) WithHarness(connect func(context.Context) (harness.Client, error), worktrees func(context.Context) ([]string, error), createWorktree func(context.Context, string, string) (string, error), reference func(context.Context, string) (string, error), resolve func(context.Context, string, string) (string, error), openReview func(context.Context, string, string, string) (Model, error), diff func(context.Context, string, string, string, bool) ([]review.File, error), fallback func(string) review.Agent) Model {
 	m.sessions.connect, m.sessions.worktrees, m.sessions.review, m.sessions.createWorktree = connect, worktrees, openReview, createWorktree
-	m.sessions.reference, m.sessions.resolve, m.sessions.fallback = reference, resolve, fallback
+	m.sessions.reference, m.sessions.resolve, m.sessions.diff, m.sessions.fallback = reference, resolve, diff, fallback
 	m.sessions.directory = m.root
+	m.sessions.transcripts = map[int][]string{}
+	m.sessions.markdown = map[int]map[string][]string{}
 	m.sessions.input = newTextarea()
 	m.sessions.input.Placeholder = "Ask the agent, or type /skill <name>"
 	m.sessions.input.SetHeight(3)
@@ -120,7 +157,7 @@ func (m *Model) showSessions() tea.Cmd {
 	m.tab = tabSessions
 	m.resizeSessionInput()
 	m.sessions.generation++
-	m.sessions.loading, m.sessions.detailsLoading = false, false
+	m.sessions.loading, m.sessions.detailsLoading, m.sessions.metricsLoading = false, false, false
 	return tea.Batch(m.loadSessions(), m.sessionsTick())
 }
 
@@ -131,7 +168,7 @@ func (m *Model) showReview() tea.Cmd {
 		return nil
 	}
 	m.sessions.generation++
-	m.sessions.loading, m.sessions.detailsLoading = false, false
+	m.sessions.loading, m.sessions.detailsLoading, m.sessions.metricsLoading = false, false, false
 	m.resizeSessionInput()
 	m.rendered = map[int][]string{}
 	m.relayout()
@@ -148,7 +185,7 @@ func (m *Model) loadSessions() tea.Cmd {
 		return nil
 	}
 	m.sessions.loading = true
-	generation, client, connect, worktrees, root := m.sessions.generation, m.sessions.client, m.sessions.connect, m.sessions.worktrees, m.root
+	generation, client, connect, worktrees, reference, root, allHost := m.sessions.generation, m.sessions.client, m.sessions.connect, m.sessions.worktrees, m.sessions.reference, m.root, m.sessions.allHost
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -163,8 +200,110 @@ func (m *Model) loadSessions() tea.Cmd {
 		if msg.err != nil {
 			return msg
 		}
-		msg.list, msg.err = msg.client.ProjectSessions(ctx, root)
+		if allHost {
+			msg.list, msg.err = msg.client.AllSessions(ctx)
+		} else {
+			msg.list, msg.err = msg.client.ProjectSessions(ctx, root)
+		}
+		if msg.err == nil && reference != nil && len(msg.trees) == 1 && msg.trees[0] == root {
+			branch, err := reference(ctx, root)
+			if err == nil {
+				msg.currentBranch = branch
+			}
+		}
 		return msg
+	}
+}
+
+func (m *Model) loadSessionMetrics() tea.Cmd {
+	if m.sessions.diff == nil || m.sessions.metricsLoading {
+		return nil
+	}
+	type target struct {
+		dir, ref string
+		live     bool
+	}
+	groups := map[target][]string{}
+	for _, session := range m.sessions.list {
+		dir, ref := session.Directory, session.Ref
+		live := slices.Contains(m.sessions.trees, dir)
+		if ref == "" && dir == m.root && len(m.sessions.trees) == 1 && live {
+			ref = m.sessions.currentBranch
+		}
+		if ref == "" {
+			continue
+		}
+		if !live {
+			if m.sessions.allHost {
+				continue
+			}
+			dir = m.root
+		}
+		key := target{dir: dir, ref: ref, live: live}
+		groups[key] = append(groups[key], session.ID)
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	m.sessions.metricsLoading = true
+	diff, base, generation := m.sessions.diff, m.base, m.sessions.generation
+	return func() tea.Msg {
+		type result struct {
+			ids     []string
+			metrics sessionMetrics
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		results := make(chan result, len(groups))
+		slots := make(chan struct{}, 8)
+		var workers sync.WaitGroup
+		for target, ids := range groups {
+			workers.Go(func() {
+				select {
+				case slots <- struct{}{}:
+					defer func() { <-slots }()
+				case <-ctx.Done():
+					return
+				}
+				var metric sessionMetrics
+				if files, err := diff(ctx, target.dir, base, target.ref, target.live); err == nil {
+					metric.known = true
+					for _, file := range files {
+						metric.additions += file.Additions
+						metric.deletions += file.Deletions
+					}
+				}
+				results <- result{ids: ids, metrics: metric}
+			})
+		}
+		workers.Wait()
+		close(results)
+		metrics := make(map[string]sessionMetrics)
+		for result := range results {
+			for _, id := range result.ids {
+				metrics[id] = result.metrics
+			}
+		}
+		return sessionMetricsMsg{generation: generation, base: base, metrics: metrics}
+	}
+}
+
+func (m *Model) applySessionMetrics(msg sessionMetricsMsg) {
+	if msg.generation != m.sessions.generation {
+		return
+	}
+	m.sessions.metricsLoading = false
+	if msg.base != m.base {
+		return
+	}
+	m.sessions.metrics = maps.Clone(m.sessions.metrics)
+	if m.sessions.metrics == nil {
+		m.sessions.metrics = make(map[string]sessionMetrics)
+	}
+	for id, metric := range msg.metrics {
+		if metric.known && slices.ContainsFunc(m.sessions.list, func(s harness.Session) bool { return s.ID == id }) {
+			m.sessions.metrics[id] = metric
+		}
 	}
 }
 
@@ -177,7 +316,7 @@ func (m *Model) applySessions(msg sessionsLoadedMsg) tea.Cmd {
 		m.err = msg.err
 		return nil
 	}
-	m.sessions.client, m.sessions.trees, m.sessions.list = msg.client, msg.trees, msg.list
+	m.sessions.client, m.sessions.trees, m.sessions.list, m.sessions.currentBranch = msg.client, msg.trees, msg.list, msg.currentBranch
 	if !slices.Contains(msg.trees, m.sessions.directory) && len(msg.trees) > 0 {
 		m.sessions.directory = msg.trees[0]
 	}
@@ -189,7 +328,11 @@ func (m *Model) applySessions(msg sessionsLoadedMsg) tea.Cmd {
 		m.sessions.drafts[m.sessions.selected] = m.sessions.input.Value()
 		m.sessions.input.Reset()
 		m.sessions.selected = ""
+		m.sessions.skillsRequest++
+		m.sessions.skillsDir, m.sessions.skills, m.sessions.skillsLoading = "", nil, false
 		m.sessions.messages, m.sessions.changes, m.sessions.permissions, m.sessions.forms = nil, nil, nil, nil
+		m.sessions.transcripts = map[int][]string{}
+		m.sessions.markdown = map[int]map[string][]string{}
 	}
 	if m.sessions.selected == "" {
 		for _, s := range msg.list {
@@ -205,7 +348,7 @@ func (m *Model) applySessions(msg sessionsLoadedMsg) tea.Cmd {
 		}
 	}
 	m.svc = m.svc.WithAgent(m.sessionReviewAgent(msg.client, m.root, m.reviewRef))
-	return m.loadSessionDetails()
+	return tea.Batch(m.loadSessionDetails(), m.loadSessionMetrics())
 }
 
 func (m Model) selectedSession() (harness.Session, bool) {
@@ -254,13 +397,30 @@ func (m *Model) applySessionDetails(msg sessionDetailsMsg) {
 		m.err = msg.err
 		return
 	}
-	width := m.width - m.sessionWidth() - 2
+	width := m.width - m.agentListWidth() - 2
 	if m.sessionPaneVisible() {
 		width = m.width - m.reviewWidth() - 2
 	}
-	before := len(m.sessionTranscript(width))
+	changed := !reflect.DeepEqual(m.sessions.messages, msg.messages) || !reflect.DeepEqual(m.sessions.changes, msg.changes) || !reflect.DeepEqual(m.sessions.permissions, msg.permissions) || !reflect.DeepEqual(m.sessions.forms, msg.forms)
+	before := 0
+	if changed && m.tab != tabSessions && m.sessions.scroll > 0 {
+		before = len(m.sessionTranscript(width))
+	}
 	m.sessions.messages, m.sessions.changes, m.sessions.permissions, m.sessions.forms = msg.messages, msg.changes, msg.permissions, msg.forms
-	if m.sessions.scroll > 0 {
+	if changed {
+		m.sessions.transcripts = map[int][]string{}
+		cached := make(map[int]map[string][]string, len(m.sessions.markdown))
+		for width, rendered := range m.sessions.markdown {
+			cached[width] = make(map[string][]string)
+			for _, message := range msg.messages {
+				if lines, ok := rendered[message.Text]; ok {
+					cached[width][message.Text] = lines
+				}
+			}
+		}
+		m.sessions.markdown = cached
+	}
+	if changed && m.tab != tabSessions && m.sessions.scroll > 0 {
 		m.sessions.scroll = max(m.sessions.scroll+len(m.sessionTranscript(width))-before, 0)
 		m.scrollSession(0)
 	}
@@ -286,6 +446,10 @@ func (m *Model) selectSession(delta int) tea.Cmd {
 	m.sessions.drafts[m.sessions.selected] = m.sessions.input.Value()
 	m.sessions.input.SetValue(m.sessions.drafts[id])
 	m.sessions.selected, m.sessions.scroll = id, 0
+	m.sessions.skillsRequest++
+	m.sessions.skillsDir, m.sessions.skills, m.sessions.skillsLoading = "", nil, false
+	m.sessions.transcripts = map[int][]string{}
+	m.sessions.markdown = map[int]map[string][]string{}
 	m.sessions.messages, m.sessions.changes, m.sessions.permissions, m.sessions.forms = nil, nil, nil, nil
 	m.sessions.detailsLoading = false
 	return m.loadSessionDetails()
@@ -386,6 +550,118 @@ func (m *Model) startWorktree() tea.Cmd {
 	m.sessions.input.Placeholder = "Enter a branch name for the new worktree"
 	m.sessions.creatingTree, m.sessions.typing = true, true
 	return m.sessions.input.Focus()
+}
+
+func (m *Model) loadSessionSkills() tea.Cmd {
+	session, ok := m.selectedSession()
+	if !ok || m.sessions.client == nil || !m.sessions.typing || m.sessions.binding || m.sessions.creatingTree || len(m.sessions.forms) > 0 || !strings.HasPrefix(m.sessions.input.Value(), "/skill ") || m.sessions.skillsDir == session.Directory {
+		return nil
+	}
+	m.sessions.skillsRequest++
+	m.sessions.skillsDir, m.sessions.skills, m.sessions.skillsLoading = session.Directory, nil, true
+	m.sessions.skillChoice = 0
+	client, request := m.sessions.client, m.sessions.skillsRequest
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		skills, err := client.Skills(ctx, session.Directory)
+		return sessionSkillsMsg{request: request, id: session.ID, directory: session.Directory, skills: skills, err: err}
+	}
+}
+
+func (m *Model) applySessionSkills(msg sessionSkillsMsg) {
+	session, ok := m.selectedSession()
+	if !ok || msg.request != m.sessions.skillsRequest || msg.id != session.ID || msg.directory != session.Directory {
+		return
+	}
+	m.sessions.skillsLoading = false
+	if msg.err != nil {
+		m.sessions.skillsDir = ""
+		m.warning = "could not load skills: " + msg.err.Error()
+		return
+	}
+	m.sessions.skills = msg.skills
+	m.sessions.skillChoice = 0
+}
+
+func (m Model) matchingSessionSkills() []harness.Skill {
+	session, ok := m.selectedSession()
+	if !ok || !m.sessions.typing || m.sessions.binding || m.sessions.creatingTree || len(m.sessions.forms) > 0 || m.sessions.skillsDir != session.Directory {
+		return nil
+	}
+	query, ok := strings.CutPrefix(m.sessions.input.Value(), "/skill ")
+	if !ok || strings.Contains(query, "\n") {
+		return nil
+	}
+	query = strings.ToLower(strings.TrimSpace(query))
+	var matches []harness.Skill
+	for _, skill := range m.sessions.skills {
+		if skill.ID != "" && (strings.Contains(strings.ToLower(skill.ID), query) || strings.Contains(strings.ToLower(skill.Name), query)) {
+			matches = append(matches, skill)
+		}
+	}
+	return matches
+}
+
+func (m Model) sessionPromptHint() string {
+	matches := m.matchingSessionSkills()
+	if len(matches) == 0 {
+		if m.sessions.typing && !m.sessions.binding && !m.sessions.creatingTree && len(m.sessions.forms) == 0 && strings.HasPrefix(m.sessions.input.Value(), "/skill ") {
+			if m.sessions.skillsLoading {
+				return "loading skills…"
+			}
+			if m.sessions.skillsDir != "" {
+				return "no matching skills"
+			}
+		}
+		return "ctrl+s sends · esc leaves"
+	}
+	i := min(m.sessions.skillChoice, len(matches)-1)
+	name := matches[i].Name
+	if name == "" {
+		name = matches[i].ID
+	}
+	return fmt.Sprintf("%s %s %d/%d %s/%s", label(m.keys.NextFocus), ansi.Strip(name), i+1, len(matches), label(m.keys.PickUp), label(m.keys.PickDown))
+}
+
+func (m *Model) openSessionPrompt() tea.Cmd {
+	session, ok := m.selectedSession()
+	if !ok || m.sessions.client == nil {
+		m.warning = "select an agent session before sending a prompt"
+		return nil
+	}
+	if m.sessions.sending {
+		m.warning = "wait for the current agent request"
+		return nil
+	}
+	cmd := m.openModal(modalSessionPrompt, review.PullRequest{})
+	m.modal.session = session
+	name := session.Title
+	if name == "" {
+		name = session.Agent
+	}
+	if name == "" {
+		name = session.ID
+	}
+	m.modal.title = "prompt · " + ansi.Strip(name)
+	m.modal.area.Placeholder = "Write a prompt for the selected agent"
+	return cmd
+}
+
+func (m *Model) sendSessionPrompt(session harness.Session, text string) tea.Cmd {
+	if m.sessions.client == nil || m.sessions.sending || strings.TrimSpace(text) == "" {
+		return nil
+	}
+	client, generation := m.sessions.client, m.sessions.generation
+	m.sessions.sending, m.err = true, nil
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		return sessionActionMsg{
+			generation: generation, id: session.ID, text: text, notice: "prompt queued", prompt: true,
+			err: client.Prompt(ctx, session.Directory, session.ID, text),
+		}
+	}
 }
 
 func (m *Model) sendSessionInput() tea.Cmd {
@@ -551,6 +827,23 @@ func formAnswer(form harness.Form, text string) (map[string]any, error) {
 	return map[string]any{key: value}, nil
 }
 
+func (m *Model) openSessionQuestion() tea.Cmd {
+	if len(m.sessions.forms) == 0 {
+		m.warning = "the agent has no question awaiting an answer"
+		return nil
+	}
+	form := m.sessions.forms[0]
+	m.modal = modalState{open: true, kind: modalSessionQuestion, title: form.Title, hasArea: true}
+	m.modal.area = newTextarea()
+	m.modal.area.KeyMap.InsertNewline = m.keys.Newline
+	m.modal.area.SetWidth(max(m.modalWidth(modalSessionQuestion)-4, 1))
+	m.modal.area.SetHeight(max(min(m.panesHeight()-8, 12), 1))
+	m.modal.area.Placeholder = "answer the question"
+	m.modal.setFocus(0)
+	m.modal.vimState.normal = false
+	return m.modal.area.Focus()
+}
+
 func (m *Model) sessionPermission(decision string) tea.Cmd {
 	session, ok := m.selectedSession()
 	if !ok || len(m.sessions.permissions) == 0 || m.sessions.sending {
@@ -579,6 +872,26 @@ func (m *Model) sessionPermission(decision string) tea.Cmd {
 			msg.err = client.ReplyPermission(ctx, session.Directory, session.ID, permission.ID, decision)
 		}
 		return msg
+	}
+}
+
+func (m *Model) deleteSession(confirm bool) tea.Cmd {
+	session, ok := m.selectedSession()
+	if !ok || m.sessions.sending {
+		return nil
+	}
+	if !confirm {
+		m.sessions.deleteConfirm = true
+		m.warning = "press dd again to delete this session"
+		return nil
+	}
+	m.sessions.deleteConfirm = false
+	client, generation := m.sessions.client, m.sessions.generation
+	m.sessions.sending = true
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		return sessionActionMsg{generation: generation, id: session.ID, notice: "session deleted", err: client.Remove(ctx, session.Directory, session.ID)}
 	}
 }
 
@@ -652,9 +965,27 @@ func (m *Model) applySessionAction(msg sessionActionMsg) tea.Cmd {
 	m.sessions.sending = false
 	if msg.err != nil {
 		m.err = msg.err
+		if msg.prompt && msg.id == m.sessions.selected && !m.modal.open {
+			cmd := m.openSessionPrompt()
+			m.modal.area.SetValue(msg.text)
+			m.modal.warning = msg.err.Error()
+			return cmd
+		}
 		return nil
 	}
 	m.notice = msg.notice
+	if msg.notice == "session deleted" {
+		index := slices.IndexFunc(m.sessions.list, func(s harness.Session) bool { return s.ID == msg.id })
+		if index >= 0 {
+			m.sessions.list = append(slices.Clone(m.sessions.list[:index]), m.sessions.list[index+1:]...)
+		}
+		m.sessions.selected = ""
+		m.sessions.scroll = 0
+		m.sessions.messages, m.sessions.changes, m.sessions.permissions, m.sessions.forms = nil, nil, nil, nil
+		m.sessions.transcripts = map[int][]string{}
+		m.sessions.markdown = map[int]map[string][]string{}
+		return m.loadSessions()
+	}
 	if msg.worktree != "" {
 		m.sessions.trees = append(slices.Clone(m.sessions.trees), msg.worktree)
 		m.sessions.directory = msg.worktree
@@ -685,8 +1016,16 @@ func (m *Model) applySessionAction(msg sessionActionMsg) tea.Cmd {
 		m.sessions.input.SetValue(m.sessions.drafts[msg.created.ID])
 		m.sessions.list = append([]harness.Session{msg.created}, m.sessions.list...)
 		m.sessions.selected, m.sessions.directory = msg.created.ID, msg.created.Directory
+		m.sessions.skillsRequest++
+		m.sessions.skillsDir, m.sessions.skills, m.sessions.skillsLoading = "", nil, false
+		m.sessions.scroll = 0
+		m.sessions.transcripts = map[int][]string{}
+		m.sessions.markdown = map[int]map[string][]string{}
 		m.sessions.messages, m.sessions.changes, m.sessions.permissions, m.sessions.forms = nil, nil, nil, nil
 		m.sessions.detailsLoading = false
+		if m.tab == tabSessions {
+			return tea.Batch(m.openSessionPrompt(), m.loadSessions())
+		}
 		m.sessions.typing = true
 		return tea.Batch(m.sessions.input.Focus(), m.loadSessions())
 	}
@@ -729,7 +1068,7 @@ func (m Model) applyWorktreeReview(msg worktreeReviewMsg) (tea.Model, tea.Cmd) {
 	}
 	next.tab = tabAgent
 	next.sessions.generation++
-	next.sessions.loading, next.sessions.detailsLoading = false, false
+	next.sessions.loading, next.sessions.detailsLoading, next.sessions.metricsLoading = false, false, false
 	next.resizeSessionInput()
 	next.relayout()
 	load := next.loadSessions()
@@ -751,7 +1090,7 @@ func (m *Model) applyReviewConnect(msg reviewConnectMsg) tea.Cmd {
 		return nil
 	}
 	if msg.err != nil {
-		m.warning, m.notice = "OpenCode unavailable; checking external agents", ""
+		m.warning, m.notice = "agent service unavailable; checking external agents", ""
 		return m.listPanes(true)
 	}
 	m.sessions.client = msg.client
@@ -796,7 +1135,7 @@ func (m Model) reviewSessionMouse(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.focus = focusSession
 		if msg.Y >= paneTop+m.panesHeight()-5 {
 			m.sessions.typing = true
-			return m, m.sessions.input.Focus()
+			return m, tea.Batch(m.sessions.input.Focus(), m.loadSessionSkills())
 		}
 		if m.sessions.typing {
 			m.leaveSessionInput()
@@ -809,57 +1148,23 @@ func (m Model) sessionsMouse(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.help || m.modal.open || len(m.sessions.choices) > 0 {
 		return m, nil
 	}
-	width, height := m.sessionWidth(), m.panesHeight()
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg:
-		if msg.Y < paneTop || msg.Y >= paneTop+height {
+		if msg.Y < paneTop || msg.Y >= paneTop+m.panesHeight() {
 			return m, nil
 		}
-		if msg.X >= width {
-			m.sessions.conversationFocus = true
-			switch msg.Button {
-			case tea.MouseWheelUp:
-				m.scrollSession(3)
-			case tea.MouseWheelDown:
-				m.scrollSession(-3)
-			}
-			return m, nil
-		}
-		if m.sessions.typing {
-			m.leaveSessionInput()
-		}
-		m.sessions.conversationFocus = false
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			return m, m.selectSession(-1)
+			return m, m.selectSession(-3)
 		case tea.MouseWheelDown:
-			return m, m.selectSession(1)
+			return m, m.selectSession(3)
 		}
 	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || msg.Y <= paneTop || msg.Y >= paneTop+height-1 {
+		if msg.Button != tea.MouseLeft || msg.Y <= paneTop+1 || msg.Y >= paneTop+m.panesHeight()-1 {
 			return m, nil
 		}
-		if msg.X >= width {
-			if msg.Y >= paneTop+height-5 {
-				if _, ok := m.selectedSession(); ok {
-					m.sessions.typing = true
-					return m, m.sessions.input.Focus()
-				}
-				return m, nil
-			}
-			if m.sessions.typing {
-				m.leaveSessionInput()
-			}
-			m.sessions.conversationFocus = true
-			return m, nil
-		}
-		if m.sessions.typing {
-			m.leaveSessionInput()
-		}
-		m.sessions.conversationFocus = false
 		selected := slices.IndexFunc(m.sessions.list, func(s harness.Session) bool { return s.ID == m.sessions.selected })
-		first := max(selected-max((height-2)/2, 1)+1, 0)
-		target := first + (msg.Y-paneTop-1)/2
+		target := m.firstSession() + (msg.Y-paneTop-2)/3
 		if target >= 0 && target < len(m.sessions.list) {
 			return m, m.selectSession(target - selected)
 		}
@@ -869,6 +1174,16 @@ func (m Model) sessionsMouse(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) updateSessions(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key, k := msg.String(), m.keys
+	if m.sessions.basePrefix {
+		m.sessions.basePrefix = false
+		if key == "b" {
+			return m, m.changeLocalBase()
+		}
+	}
+	if key == "g" {
+		m.sessions.basePrefix = true
+		return m, nil
+	}
 	if len(m.sessions.choices) > 0 {
 		switch {
 		case is(key, k.Cancel):
@@ -892,38 +1207,58 @@ func (m Model) updateSessions(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.leaveSessionInput()
 			return m, nil
 		}
+		matches := m.matchingSessionSkills()
+		if len(matches) > 0 {
+			switch {
+			case is(key, k.PickDown):
+				m.sessions.skillChoice = (m.sessions.skillChoice + 1) % len(matches)
+				return m, nil
+			case is(key, k.PickUp):
+				m.sessions.skillChoice = (m.sessions.skillChoice + len(matches) - 1) % len(matches)
+				return m, nil
+			case is(key, k.NextFocus):
+				i := min(m.sessions.skillChoice, len(matches)-1)
+				m.sessions.input.SetValue("/skill " + matches[i].ID)
+				m.sessions.input.CursorEnd()
+				m.sessions.skillChoice = 0
+				return m, nil
+			}
+		}
+		before := m.sessions.input.Value()
 		var cmd tea.Cmd
 		m.sessions.input, cmd = m.sessions.input.Update(msg)
-		return m, cmd
+		if m.sessions.input.Value() != before {
+			m.sessions.skillChoice = 0
+		}
+		return m, tea.Batch(cmd, m.loadSessionSkills())
 	}
 	switch {
+	case is(key, k.ChangeBase):
+		return m, m.changeLocalBase()
+	case is(key, k.NextFilter):
+		m.sessions.allHost = !m.sessions.allHost
+		m.sessions.generation++
+		m.sessions.loading, m.sessions.detailsLoading, m.sessions.metricsLoading = false, false, false
+		m.sessions.selected = ""
+		m.sessions.metrics = nil
+		m.sessions.messages, m.sessions.changes, m.sessions.permissions, m.sessions.forms = nil, nil, nil, nil
+		m.sessions.transcripts = map[int][]string{}
+		m.sessions.markdown = map[int]map[string][]string{}
+		return m, m.loadSessions()
 	case is(key, k.Quit), is(key, k.ForceQuit):
 		return m, tea.Quit
 	case is(key, k.Help):
 		m.help = true
-	case is(key, k.NextFocus), is(key, k.PrevFocus):
-		m.sessions.conversationFocus = !m.sessions.conversationFocus
 	case is(key, k.Down):
-		if m.sessions.conversationFocus {
-			m.scrollSession(-1)
-		} else {
-			return m, m.selectSession(1)
-		}
+		return m, m.selectSession(1)
 	case is(key, k.Up):
-		if m.sessions.conversationFocus {
-			m.scrollSession(1)
-		} else {
-			return m, m.selectSession(-1)
-		}
-	case is(key, k.SessionNew):
-		return m, m.createSession(false, "")
+		return m, m.selectSession(-1)
+	case is(key, k.SessionPrompt):
+		return m, m.openSessionPrompt()
 	case is(key, k.SessionChild):
 		return m, m.listSubagents()
-	case is(key, k.SessionInput), is(key, k.Open):
-		if _, ok := m.selectedSession(); ok {
-			m.sessions.typing = true
-			return m, m.sessions.input.Focus()
-		}
+	case is(key, k.Open):
+		return m, m.openSessionReview()
 	case is(key, k.SessionWorktree):
 		return m, m.startWorktree()
 	case is(key, k.SessionTree):
@@ -937,16 +1272,15 @@ func (m Model) updateSessions(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.sessionPermission("once")
 	case is(key, k.SessionAlways):
 		return m, m.sessionPermission("always")
-	case is(key, k.SessionDeny):
+	case is(key, k.SessionDeny) && len(m.sessions.permissions) > 0:
 		return m, m.sessionPermission("reject")
+	case is(key, k.SessionDeny):
+		if m.sessions.deleteConfirm {
+			return m, m.deleteSession(true)
+		}
+		return m, m.deleteSession(false)
 	case is(key, k.SessionStop):
 		return m, m.interruptSession()
-	case is(key, k.PageUp), is(key, k.HalfUp):
-		m.sessions.conversationFocus = true
-		m.scrollSession(max(m.panesHeight()/2, 1))
-	case is(key, k.PageDown), is(key, k.HalfDown):
-		m.sessions.conversationFocus = true
-		m.scrollSession(-max(m.panesHeight()/2, 1))
 	}
 	return m, nil
 }
@@ -976,12 +1310,12 @@ func (m Model) sessionWidth() int {
 }
 
 func (m *Model) scrollSession(delta int) {
-	width := m.width - m.sessionWidth() - 2
+	width := m.width - m.agentListWidth() - 2
 	if m.sessionPaneVisible() {
 		width = m.width - m.reviewWidth() - 2
 	}
 	lines := m.sessionTranscript(width)
-	limit := max(len(lines)-max(m.panesHeight()-7, 0), 0)
+	limit := max(len(lines)-max(m.panesHeight()-2, 0), 0)
 	m.sessions.scroll = min(max(m.sessions.scroll+delta, 0), limit)
 }
 
@@ -997,11 +1331,42 @@ func (m Model) sessionTranscript(width int) []string {
 		}
 		return append(lines, "", " enter selects · esc cancels")
 	}
+	if lines, ok := m.sessions.transcripts[width]; ok {
+		return lines
+	}
 	var lines []string
+	cached := m.sessions.markdown[width]
+	if cached == nil && m.sessions.markdown != nil {
+		clear(m.sessions.markdown)
+		cached = map[string][]string{}
+		m.sessions.markdown[width] = cached
+	}
 	for _, message := range m.sessions.messages {
-		lines = append(lines, primaryStyle.Render(" "+ansi.Strip(message.Role)))
-		for line := range strings.SplitSeq(ansi.Wrap(ansi.Strip(message.Text), max(width-2, 1), ""), "\n") {
-			lines = append(lines, " "+line)
+		role := ansi.Strip(message.Role)
+		if role == "assistant" {
+			role = "agent"
+		}
+		accent := lipgloss.NewStyle().Foreground(colorThread)
+		if role == "user" {
+			accent = primaryStyle
+		}
+		lines = append(lines, accent.Render("▌ ")+accent.Render(role))
+		rendered, ok := cached[message.Text]
+		if !ok {
+			rendered = renderMarkdown(ansi.Strip(message.Text), max(width-2, 1), true)
+			for i, line := range rendered {
+				rendered[i] = ansi.Truncate(line, lipgloss.Width(strings.TrimRight(ansi.Strip(line), " ")), "")
+			}
+			if cached != nil {
+				cached[message.Text] = rendered
+			}
+		}
+		for _, line := range rendered {
+			base := lipgloss.NewStyle().Background(colorPanel).Foreground(colorForeground)
+			if role == "agent" {
+				base = base.Foreground(colorThread)
+			}
+			lines = append(lines, accent.Render("▌ ")+base.Render(" "+line))
 		}
 		lines = append(lines, "")
 	}
@@ -1009,22 +1374,7 @@ func (m Model) sessionTranscript(width int) []string {
 		lines = append(lines, dimStyle.Render(" last turn changes"))
 	}
 	for _, change := range m.sessions.changes {
-		lines = append(lines, primaryStyle.Render(" "+ansi.Strip(change.File))+"  "+counts(change.Additions, change.Deletions, lipgloss.NewStyle()))
-		for line := range strings.SplitSeq(ansi.Strip(change.Patch), "\n") {
-			style := lipgloss.NewStyle().Foreground(colorDim)
-			if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
-				style = lipgloss.NewStyle().Foreground(colorAdd).Background(colorAddBg)
-			} else if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
-				style = lipgloss.NewStyle().Foreground(colorDel).Background(colorDelBg)
-			}
-			for wrapped := range strings.SplitSeq(ansi.Wrap(line, max(width-2, 1), ""), "\n") {
-				lines = append(lines, style.Width(max(width, 0)).Render(" "+wrapped))
-			}
-		}
-		if change.More {
-			lines = append(lines, dimStyle.Render(" … patch truncated by OpenCode"))
-		}
-		lines = append(lines, "")
+		lines = append(lines, primaryStyle.Render("▌ "+ansi.Strip(change.File))+"  "+counts(change.Additions, change.Deletions, lipgloss.NewStyle()), "")
 	}
 	for _, p := range m.sessions.permissions {
 		lines = append(lines, errorStyle.Render(" permission: "+ansi.Strip(p.Action)), " "+ansi.Strip(p.Message), " "+ansi.Strip(strings.Join(p.Resources, ", ")), " a allow once · A always · d deny", "")
@@ -1047,6 +1397,10 @@ func (m Model) sessionTranscript(width int) []string {
 		}
 		lines = append(lines, " i to answer", "")
 	}
+	if m.sessions.transcripts != nil {
+		clear(m.sessions.transcripts)
+		m.sessions.transcripts[width] = lines
+	}
 	return lines
 }
 
@@ -1061,20 +1415,152 @@ func (m Model) renderSessionPane(width, height int) string {
 		title = session.Agent
 	}
 	content := box("agent", ansi.Strip(title), lines[start:end], width, max(height-5, 2), focusColor(m.focus == focusSession && !m.sessions.typing))
-	input := box("prompt", "ctrl+s sends", strings.Split(m.sessions.input.View(), "\n"), width, min(5, height), focusColor(m.sessions.typing))
+	input := box("prompt", ansi.Truncate(m.sessionPromptHint(), max(width-14, 0), "…"), strings.Split(m.sessions.input.View(), "\n"), width, min(5, height), focusColor(m.sessions.typing))
 	return lipgloss.JoinVertical(lipgloss.Left, content, input)
+}
+
+func (m Model) sessionBranch(session harness.Session) string {
+	ref := session.Ref
+	if ref == "" && session.Directory == m.root && len(m.sessions.trees) == 1 && m.sessions.trees[0] == m.root {
+		ref = m.sessions.currentBranch
+	}
+	if ref == "" {
+		return "branch unknown"
+	}
+	return strings.TrimPrefix(ref, "refs/heads/")
+}
+
+func formatUsage(n int) string {
+	for _, unit := range []struct {
+		value  int
+		suffix string
+	}{{1_000_000_000, "B"}, {1_000_000, "M"}, {1_000, "k"}} {
+		if n >= unit.value || n >= unit.value-unit.value/2000 {
+			return fmt.Sprintf("%.0f%s", math.Round(float64(n)/float64(unit.value)), unit.suffix)
+		}
+	}
+	return strconv.Itoa(n)
 }
 
 func (m Model) sessionsStatus() string {
 	left := m.modeChip()
-	if session, ok := m.selectedSession(); ok {
-		branch := strings.TrimPrefix(session.Ref, "refs/heads/")
-		if branch == "" {
-			branch = "branch unknown"
-		}
-		left += " " + primaryStyle.Render(iconBranch+" ") + ansi.Strip(branch)
+	if m.sessions.sending {
+		left += " " + lipgloss.NewStyle().Foreground(colorPrimary).Render(spinnerFrames[m.spin%len(spinnerFrames)])
 	}
-	return statusBar(left, m.statusMessage(m.width-lipgloss.Width(left)-4), " ", m.width)
+	if session, ok := m.selectedSession(); ok && !m.sessions.binding {
+		left += " " + primaryStyle.Render(iconBranch+" ") + ansi.Strip(m.sessionBranch(session))
+	}
+	right := m.statusMessage(m.width - lipgloss.Width(left) - 4)
+	return statusBar(left, right, " ", m.width)
+}
+
+func (m Model) agentListWidth() int {
+	return m.width
+}
+
+func (m Model) sessionRows() int {
+	return max((m.panesHeight()-3)/3, 1)
+}
+
+func (m Model) firstSession() int {
+	selected := slices.IndexFunc(m.sessions.list, func(s harness.Session) bool { return s.ID == m.sessions.selected })
+	return max(selected-m.sessionRows()+1, 0)
+}
+
+func (m Model) sessionLines() []string {
+	if m.sessions.loading && len(m.sessions.list) == 0 {
+		return []string{dimStyle.Render(" loading…")}
+	}
+	if len(m.sessions.list) == 0 {
+		return []string{dimStyle.Render(" no sessions")}
+	}
+	first := m.firstSession()
+	visible := m.sessions.list[first:min(first+m.sessionRows(), len(m.sessions.list))]
+	nameW, descW, productW, modelW, repoW, branchW, addW, delW, tokensW, costW := 5, 11, 7, 5, 10, 6, 1, 1, 6, 4
+	for _, session := range visible {
+		nameW = max(nameW, min(lipgloss.Width(ansi.Strip(session.Agent)), 18))
+		descW = max(descW, min(lipgloss.Width(ansi.Strip(session.Title)), min(32, max(16, m.width/5))))
+		productW = max(productW, min(lipgloss.Width(ansi.Strip(session.Product)), 12))
+		modelW = max(modelW, min(lipgloss.Width(ansi.Strip(session.Model)), 28))
+		repoW = max(repoW, min(lipgloss.Width(ansi.Strip(filepath.Base(session.Directory))), 18))
+		branchW = max(branchW, min(lipgloss.Width(ansi.Strip(m.sessionBranch(session))), 20))
+		if metric, ok := m.sessions.metrics[session.ID]; ok && metric.known {
+			addW = max(addW, len(fmt.Sprintf("+%d", metric.additions)))
+			delW = max(delW, len(fmt.Sprintf("-%d", metric.deletions)))
+		}
+		if session.UsageKnown {
+			u := session.Usage
+			tokensW = max(tokensW, len(formatUsage(u.Input+u.Output+u.Reasoning+u.CacheRead+u.CacheWrite)))
+			costW = max(costW, len(fmt.Sprintf("$%.2f", u.Cost)))
+		}
+	}
+	available := max(m.width-24, 0)
+	total := func() int { return nameW + descW + productW + modelW + repoW + branchW + addW + delW + tokensW + costW }
+	for _, column := range []struct {
+		width *int
+		min   int
+	}{{&modelW, 12}, {&branchW, 6}, {&repoW, 6}, {&nameW, 5}, {&productW, 7}, {&descW, 11}, {&tokensW, 6}, {&costW, 4}} {
+		for total() > available && *column.width > column.min {
+			*column.width--
+		}
+	}
+	modelW += max(available-total(), 0)
+	columns := func(base lipgloss.Style, lead, name, description, repository, branch, add, del, product, model, tokens, cost string) string {
+		dim, gap := base.Foreground(colorDim), base.Render("  ")
+		return lead + cell(name, nameW, false, base) + gap + cell(description, descW, false, dim) + gap +
+			cell(repository, repoW, false, dim) + gap + cell(branch, branchW, false, dim) + gap +
+			cell(add, addW, true, base.Foreground(colorAdd)) + gap + cell(del, delW, true, base.Foreground(colorDel)) + gap +
+			cell(product, productW, false, dim) + gap + cell(model, modelW, false, dim) + gap +
+			cell(tokens, tokensW, true, dim) + gap + cell(cost, costW, true, dim)
+	}
+	lines := []string{columns(lipgloss.NewStyle(), "    ", "agent", "description", "repository", "branch", "+", "-", "product", "model", "tokens", "cost")}
+	for _, session := range visible {
+		base := lipgloss.NewStyle()
+		bar := " "
+		if session.ID == m.sessions.selected {
+			base = base.Background(colorCursorline)
+			bar = base.Foreground(colorPrimary).Render("▌")
+		}
+		name := session.Agent
+		if name == "" {
+			name = "agent"
+		}
+		description := session.Title
+		if description == "" {
+			description = session.ID
+		}
+		product, model := session.Product, session.Model
+		if product == "" {
+			product = "—"
+		}
+		if model == "" {
+			model = "—"
+		}
+		branch := m.sessionBranch(session)
+		if branch == "branch unknown" {
+			branch = "unknown"
+		}
+		repository := filepath.Base(session.Directory)
+		if !slices.Contains(m.sessions.trees, session.Directory) {
+			repository += " · missing"
+		}
+		additions, deletions, tokens, cost := "—", "—", "—", "—"
+		if metric, ok := m.sessions.metrics[session.ID]; ok && metric.known {
+			additions, deletions = fmt.Sprintf("+%d", metric.additions), fmt.Sprintf("-%d", metric.deletions)
+		}
+		if session.UsageKnown {
+			u := session.Usage
+			tokens = formatUsage(u.Input + u.Output + u.Reasoning + u.CacheRead + u.CacheWrite)
+			cost = fmt.Sprintf("$%.2f", u.Cost)
+		}
+		mark := "○"
+		if session.Running {
+			mark = spinnerFrames[m.spin%len(spinnerFrames)]
+		}
+		blank := base.Render(strings.Repeat(" ", max(m.width-2, 0)))
+		lines = append(lines, blank, columns(base, bar+base.Render(" ")+base.Foreground(colorPrimary).Render(mark)+base.Render(" "), name, description, repository, branch, additions, deletions, product, model, tokens, cost), blank)
+	}
+	return lines
 }
 
 func (m Model) renderSessions() string {
@@ -1082,55 +1568,15 @@ func (m Model) renderSessions() string {
 		pane := box("help · "+label(m.keys.Cancel)+" closes", "", m.helpLines(), m.width, m.panesHeight(), colorPrimary)
 		return lipgloss.JoinVertical(lipgloss.Left, m.tabBar(), pane, m.sessionsStatus(), ansiFit(m.footer(), m.width))
 	}
-	width := m.sessionWidth()
-	height := m.panesHeight()
-	var left []string
-	selected := slices.IndexFunc(m.sessions.list, func(s harness.Session) bool { return s.ID == m.sessions.selected })
-	visible := max((height-2)/2, 1)
-	first := max(selected-visible+1, 0)
-	last := min(first+visible, len(m.sessions.list))
-	for _, s := range m.sessions.list[first:last] {
-		mark := "  "
-		if s.ID == m.sessions.selected {
-			mark = primaryStyle.Render("▌ ")
-		}
-		status := "○"
-		if s.Running {
-			status = "●"
-		}
-		name := s.Title
-		if name == "" {
-			name = s.Agent
-		}
-		if name == "" {
-			name = s.ID
-		}
-		if s.ParentID != "" {
-			name = "↳ " + name
-		}
-		branch := strings.TrimPrefix(s.Ref, "refs/heads/")
-		if branch == "" {
-			branch = "branch unknown"
-		}
-		where := filepath.Base(s.Directory) + " · " + branch
-		if !slices.Contains(m.sessions.trees, s.Directory) {
-			where += " · worktree missing"
-		}
-		left = append(left, mark+status+" "+ansi.Strip(name), dimStyle.Render("    "+ansi.Strip(where)))
+	filter := "repository"
+	if m.sessions.allHost {
+		filter = "all projects"
 	}
-	if len(left) == 0 {
-		left = []string{dimStyle.Render(" no sessions · n starts one")}
+	pane := box("agents", filter+" · "+fmt.Sprint(len(m.sessions.list)), m.sessionLines(), m.width, m.panesHeight(), colorPrimary)
+	footer := hints([]hint{{desc: "move", keys: []key.Binding{m.keys.Down, m.keys.Up}}, {desc: "prompt", keys: []key.Binding{m.keys.SessionPrompt}}, {desc: "review", keys: []key.Binding{m.keys.SessionReview}}, {desc: "delete", keys: []key.Binding{m.keys.SessionDelete}}, {desc: "target", keys: []key.Binding{m.keys.ChangeBase}}, {desc: "filter", keys: []key.Binding{m.keys.NextFilter}}})
+	if m.modal.open {
+		pane = m.renderModal(pane)
+		footer = hints(m.modalHints())
 	}
-	lines := m.sessionTranscript(m.width - width - 2)
-	rows := max(height-7, 0)
-	end := max(len(lines)-m.sessions.scroll, 0)
-	start := max(end-rows, 0)
-	if end > len(lines) {
-		end = len(lines)
-	}
-	content := box("conversation", "", lines[start:end], m.width-width, max(height-5, 2), focusColor(m.sessions.conversationFocus && !m.sessions.typing))
-	input := box("prompt", "ctrl+s sends · esc leaves", strings.Split(m.sessions.input.View(), "\n"), m.width-width, min(5, height), focusColor(m.sessions.typing))
-	panes := lipgloss.JoinHorizontal(lipgloss.Top, box("sessions", filepath.Base(m.sessions.directory), left, width, height, focusColor(!m.sessions.conversationFocus && !m.sessions.typing)), lipgloss.JoinVertical(lipgloss.Left, content, input))
-	footer := hints([]hint{{desc: "move / scroll", keys: []key.Binding{m.keys.Down, m.keys.Up}}, {desc: "focus", keys: []key.Binding{m.keys.NextFocus}}, {desc: "new", keys: []key.Binding{m.keys.SessionNew}}, {desc: "subagent", keys: []key.Binding{m.keys.SessionChild}}, {desc: "prompt", keys: []key.Binding{m.keys.SessionInput}}, {desc: "worktree", keys: []key.Binding{m.keys.SessionTree}}, {desc: "new worktree", keys: []key.Binding{m.keys.SessionWorktree}}, {desc: "review", keys: []key.Binding{m.keys.SessionReview}}})
-	return lipgloss.JoinVertical(lipgloss.Left, m.tabBar(), panes, m.sessionsStatus(), ansiFit(footer, m.width))
+	return lipgloss.JoinVertical(lipgloss.Left, m.tabBar(), pane, m.sessionsStatus(), ansiFit(footer, m.width))
 }

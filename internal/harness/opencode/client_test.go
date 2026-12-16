@@ -31,7 +31,7 @@ func TestSessions(t *testing.T) {
 			if r.URL.Query().Get("directory") != "/repo" || r.URL.Query().Get("archived") != "false" {
 				t.Errorf("unexpected query %s", r.URL.RawQuery)
 			}
-			fmt.Fprint(w, `{"data":[{"id":"ses_parent","title":"task","agent":"build","location":{"directory":"/repo"}},{"id":"ses_other","location":{"directory":"/other"}}],"cursor":{"next":"next"}}`)
+			fmt.Fprint(w, `{"data":[{"id":"ses_parent","title":"task","agent":"build","model":{"providerID":"vendor","id":"model","variant":"fast"},"cost":1.2345,"tokens":{"input":1000,"output":200,"reasoning":30,"cache":{"read":40,"write":50}},"location":{"directory":"/repo"}},{"id":"ses_other","location":{"directory":"/other"}}],"cursor":{"next":"next"}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -42,7 +42,7 @@ func TestSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []harness.Session{{ID: "ses_parent", Title: "task", Agent: "build", Directory: "/repo"}, {ID: "ses_child", ParentID: "ses_parent", Agent: "explore", Directory: "/repo", Running: true}}
+	want := []harness.Session{{ID: "ses_parent", Title: "task", Agent: "build", Product: "OpenCode", Model: "vendor/model#fast", Directory: "/repo", UsageKnown: true, Usage: harness.Usage{Input: 1000, Output: 200, Reasoning: 30, CacheRead: 40, CacheWrite: 50, Cost: 1.2345}}, {ID: "ses_child", ParentID: "ses_parent", Agent: "explore", Product: "OpenCode", Directory: "/repo", Running: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("sessions = %+v, want %+v", got, want)
 	}
@@ -63,8 +63,8 @@ func TestProjectSessionsIncludesPastWorktreesOnlyForTheProject(t *testing.T) {
 		case "/api/session/active":
 			fmt.Fprint(w, `{"data":{}}`)
 		case "/api/session":
-			if r.URL.Query().Get("project") != "project1" {
-				t.Error("incorrect project filter")
+			if r.URL.Query().Get("project") != "project1" && r.URL.Query().Get("archived") != "false" {
+				t.Error("missing project or host session filter")
 			}
 			fmt.Fprint(w, `{"data":[{"id":"one","projectID":"project1","location":{"directory":"/repo"}},{"id":"old","projectID":"project1","location":{"directory":"/removed"}},{"id":"other","projectID":"other","location":{"directory":"/else"}}],"cursor":{}}`)
 		default:
@@ -79,6 +79,10 @@ func TestProjectSessionsIncludesPastWorktreesOnlyForTheProject(t *testing.T) {
 	}
 	if _, err := c.ProjectSessions(context.Background(), "relative"); err == nil {
 		t.Fatal("accepted relative location")
+	}
+	all, err := c.AllSessions(context.Background())
+	if err != nil || len(all) != 3 || all[2].Directory != "/else" {
+		t.Fatalf("all sessions = %+v, %v", all, err)
 	}
 }
 
@@ -138,6 +142,42 @@ func TestCreateAndSessionIsolation(t *testing.T) {
 	}
 }
 
+func TestCreateWithOptionsValidatesParentAndModel(t *testing.T) {
+	t.Parallel()
+	posts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"data":{"id":"ses_parent","metadata":{"revhunk":{"ref":"refs/heads/main"}},"location":{"directory":"/repo"}}}`)
+			return
+		}
+		posts++
+		var body struct {
+			Model map[string]string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if !reflect.DeepEqual(body.Model, map[string]string{"providerID": "vendor", "id": "model", "variant": "fast"}) {
+			t.Errorf("model = %v", body.Model)
+		}
+		fmt.Fprint(w, `{"data":{"id":"ses_child","parentID":"ses_parent","agent":"general","metadata":{"revhunk":{"ref":"refs/heads/main"}},"location":{"directory":"/repo"}}}`)
+	}))
+	defer server.Close()
+	c := Client{URL: server.URL}
+	if _, err := c.CreateWithOptions(context.Background(), "/repo", "ses_parent", "refs/heads/main", "general", "vendor/model#fast"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateWithOptions(context.Background(), "/repo", "ses_parent", "refs/heads/other", "general", "vendor/model"); err == nil {
+		t.Fatal("allowed a child on a different branch")
+	}
+	if _, err := c.CreateWithOptions(context.Background(), "/repo", "", "refs/heads/main", "", "invalid"); err == nil {
+		t.Fatal("accepted an invalid model reference")
+	}
+	if posts != 1 {
+		t.Fatalf("posted %d sessions", posts)
+	}
+}
+
 func TestAgentsListsAvailableSubagents(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +189,7 @@ func TestAgentsListsAvailableSubagents(t *testing.T) {
 	defer server.Close()
 	c := Client{URL: server.URL}
 	agents, err := c.Agents(context.Background(), "/repo")
-	if err != nil || len(agents) != 2 || agents[0].ID != "general" || agents[1].ID != "both" {
+	if err != nil || len(agents) != 2 || agents[0].ID != "build" || agents[1].ID != "both" {
 		t.Fatalf("agents = %+v, %v", agents, err)
 	}
 	if _, err := c.Agents(context.Background(), "relative"); err == nil {
@@ -235,7 +275,7 @@ func TestMessagesAndPrompt(t *testing.T) {
 			if r.URL.Query().Get("order") != "desc" {
 				t.Errorf("messages not ordered newest first")
 			}
-			fmt.Fprint(w, `{"data":[{"id":"a","type":"assistant","content":[{"type":"text","text":"answer"},{"type":"tool","name":"read","state":{"status":"completed","input":{"path":"a.go"},"content":[{"type":"text","text":"file contents"}]}}]},{"id":"u","type":"user","text":"question"}]}`)
+			fmt.Fprint(w, `{"data":[{"id":"tool","type":"tool","text":"tool result"},{"id":"a","type":"assistant","content":[{"type":"reasoning","text":"private reasoning"},{"type":"text","text":"answer"},{"type":"tool","name":"read","state":{"status":"completed","input":{"path":"a.go"},"content":[{"type":"text","text":"file contents"}]}}]},{"id":"empty","type":"assistant","content":[{"type":"reasoning","text":"hidden"}]},{"id":"u","type":"user","content":[{"type":"text","text":"question"}]},{"id":"first","type":"user","text":"first prompt"}]}`)
 		case "/api/session/ses_1/diff":
 			fmt.Fprint(w, `{"data":[{"file":"a.go","patch":"-old\n+new","additions":1,"deletions":1,"status":"modified"}]}`)
 		case "/api/session/ses_1/prompt":
@@ -253,7 +293,7 @@ func TestMessagesAndPrompt(t *testing.T) {
 	defer server.Close()
 	c := Client{URL: server.URL}
 	messages, err := c.Messages(context.Background(), "/repo", "ses_1")
-	if err != nil || len(messages) != 2 || messages[0].Text != "question" || !strings.Contains(messages[1].Text, "read · completed") || !strings.Contains(messages[1].Text, "file contents") || !strings.Contains(messages[1].Text, "a.go") {
+	if err != nil || len(messages) != 3 || messages[0].Role != "user" || messages[0].Text != "first prompt" || messages[1].Role != "user" || messages[1].Text != "question" || messages[2].Role != "assistant" || messages[2].Text != "answer" {
 		t.Fatalf("messages = %+v, %v", messages, err)
 	}
 	changes, err := c.Changes(context.Background(), "/repo", "ses_1")
@@ -396,6 +436,36 @@ func TestPermissionsAndInterrupt(t *testing.T) {
 	}
 	if len(calls) != 6 {
 		t.Fatalf("calls = %v", calls)
+	}
+}
+
+func TestRemoveAndModels(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/session/ses_1":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/model":
+			if r.URL.Query().Get("location[directory]") != "/repo" {
+				t.Errorf("model directory = %q", r.URL.RawQuery)
+			}
+			fmt.Fprint(w, `{"location":{"directory":"/repo"},"data":[{"id":"sonnet","providerID":"anthropic","name":"Claude Sonnet","enabled":true,"variants":[]},{"id":"hidden","providerID":"anthropic","name":"Hidden","enabled":false,"variants":[]}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/session/ses_1":
+			fmt.Fprint(w, `{"data":{"id":"ses_1","location":{"directory":"/repo"}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	c := Client{URL: server.URL}
+	models, err := c.Models(context.Background(), "/repo")
+	if err != nil || len(models) != 1 || models[0].ID != "sonnet" || models[0].ProviderID != "anthropic" {
+		t.Fatalf("models = %+v, %v", models, err)
+	}
+	if err := c.Remove(context.Background(), "/repo", "ses_1"); err != nil {
+		t.Fatalf("remove = %v", err)
+	}
+	if err := c.Remove(context.Background(), "/repo", "bad/id"); err == nil {
+		t.Fatal("accepted invalid session ID")
 	}
 }
 

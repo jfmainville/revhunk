@@ -3,23 +3,24 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-
+	"github.com/charmbracelet/x/ansi"
 	"github.com/jfmainville/revhunk/internal/harness"
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
 type fakeHarness struct {
 	list                                         []harness.Session
+	hostList                                     []harness.Session
 	agents                                       []harness.Agent
+	skills                                       []harness.Skill
+	skillsDirs                                   []string
+	skillsErr                                    error
 	messages                                     map[string][]harness.Message
 	changes                                      []harness.Change
 	permissions                                  []harness.Permission
@@ -44,6 +45,12 @@ func (f *fakeHarness) Sessions(_ context.Context, dir string) ([]harness.Session
 func (f *fakeHarness) ProjectSessions(context.Context, string) ([]harness.Session, error) {
 	return slices.Clone(f.list), f.err
 }
+func (f *fakeHarness) AllSessions(context.Context) ([]harness.Session, error) {
+	if f.hostList != nil {
+		return slices.Clone(f.hostList), f.err
+	}
+	return slices.Clone(f.list), f.err
+}
 func (f *fakeHarness) Create(_ context.Context, dir, parent, ref, agent string) (harness.Session, error) {
 	f.createdDir, f.parent, f.createdRef, f.createdAgent = dir, parent, ref, agent
 	s := harness.Session{ID: "new", Title: "new", Directory: dir, ParentID: parent, Ref: ref}
@@ -51,6 +58,15 @@ func (f *fakeHarness) Create(_ context.Context, dir, parent, ref, agent string) 
 		f.list = append(f.list, s)
 	}
 	return s, f.err
+}
+func (f *fakeHarness) Remove(_ context.Context, dir, id string) error {
+	for i := range f.list {
+		if f.list[i].Directory == dir && f.list[i].ID == id {
+			f.list = append(f.list[:i], f.list[i+1:]...)
+			break
+		}
+	}
+	return f.err
 }
 func (f *fakeHarness) Agents(context.Context, string) ([]harness.Agent, error) {
 	if f.agents != nil {
@@ -76,7 +92,14 @@ func (f *fakeHarness) Prompt(_ context.Context, dir, id, text string) error {
 	f.prompts = append(f.prompts, dir+"|"+id+"|"+text)
 	return f.err
 }
-func (f *fakeHarness) Skills(context.Context, string) ([]harness.Skill, error) {
+func (f *fakeHarness) Skills(_ context.Context, dir string) ([]harness.Skill, error) {
+	f.skillsDirs = append(f.skillsDirs, dir)
+	if f.skillsErr != nil {
+		return nil, f.skillsErr
+	}
+	if f.skills != nil {
+		return f.skills, f.err
+	}
 	return []harness.Skill{{ID: "skill-id", Name: "review"}}, f.err
 }
 func (f *fakeHarness) ActivateSkill(_ context.Context, _, _, id string) error {
@@ -127,17 +150,24 @@ func sessionsModel(t *testing.T, client *fakeHarness) Model {
 			next := New(review.NewService(sample, st, nil, strings.TrimPrefix(ref, "refs/heads/")), dir, "main")
 			return next, nil
 		},
+		func(_ context.Context, _, _, _ string, _ bool) ([]review.File, error) {
+			var files []review.File
+			for _, change := range client.changes {
+				files = append(files, review.File{Additions: change.Additions, Deletions: change.Deletions})
+			}
+			return files, client.err
+		},
 		nil,
 	)
 	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
 	return pressRun(t, m, "1")
 }
 
-func TestSessionsShowsConversationAndChanges(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: "Investigate", Directory: "/repo", Ref: "refs/heads/feature", Running: true}}, messages: map[string][]harness.Message{"one": {{ID: "u", Role: "user", Text: "question"}, {ID: "a", Role: "assistant", Text: "running tests\nall passed"}}}, changes: []harness.Change{{File: "a.go", Additions: 2, Deletions: 1, Patch: "-old\n+new"}}}
+func TestSessionsShowsTableColumns(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: "Investigate", Directory: "/repo", Ref: "refs/heads/feature", Running: true}}, changes: []harness.Change{{File: "a.go", Additions: 2, Deletions: 1, Patch: "-old\n+new"}}}
 	m := sessionsModel(t, f)
 	out := screen(m)
-	for _, want := range []string{"Agents", "Review", "Pull Request", "Investigate", "question", "running tests", "a.go", "+2", "-1", "+new", "-old"} {
+	for _, want := range []string{"Agents", "Review", "Pull Request", "Investigate", "desc", "product", "repository", "branch", "tokens", "cost", "feature"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -145,357 +175,437 @@ func TestSessionsShowsConversationAndChanges(t *testing.T) {
 	if m.sessions.selected != "one" || m.tab != tabSessions {
 		t.Fatalf("selected=%q tab=%d", m.sessions.selected, m.tab)
 	}
-	m = pressRun(t, m, "i")
-	m = typeText(t, m, "hello")
-	m = pressRun(t, m, "ctrl+s")
-	if !slices.Contains(f.prompts, "/repo|one|hello") || m.sessions.input.Value() != "" {
-		t.Fatalf("prompts=%v input=%q", f.prompts, m.sessions.input.Value())
-	}
-	m = typeText(t, m, "/skill review")
-	m = pressRun(t, m, "ctrl+s")
-	if f.skillID != "skill-id" {
-		t.Fatalf("skill = %q", f.skillID)
-	}
 }
 
-func TestSessionConversationScrollsWithVimAndMouse(t *testing.T) {
-	var lines []string
-	for i := range 80 {
-		lines = append(lines, fmt.Sprintf("message-%02d", i))
+func TestAgentsHostFilterShowsOtherProjects(t *testing.T) {
+	f := &fakeHarness{
+		list:     []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}},
+		hostList: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}, {ID: "other", Directory: "/another-project", Ref: "refs/heads/main"}},
 	}
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}, {ID: "two", Directory: "/repo", Ref: "refs/heads/feature"}}, messages: map[string][]harness.Message{"one": {{Role: "user", Text: strings.Join(lines, "\n")}}}}
 	m := sessionsModel(t, f)
-	if !strings.Contains(screen(m), "message-79") || strings.Contains(screen(m), "message-00") {
-		t.Fatal("conversation should start at the newest message")
+	if strings.Contains(screen(m), "another-project") {
+		t.Fatal("repository filter included another project")
 	}
-	m = pressRun(t, m, "tab", "k")
-	if !m.sessions.conversationFocus || m.sessions.scroll != 1 || m.sessions.selected != "one" {
-		t.Fatalf("vim scrolling changed selection or focus: %+v", m.sessions)
-	}
-	m = pressRun(t, m, "j")
-	if m.sessions.scroll != 0 {
-		t.Fatal("j should scroll back toward the latest message")
-	}
-	m, _ = wheel(t, m, m.sessionWidth()+3, paneTop+2, tea.MouseWheelUp)
-	if m.sessions.scroll != 3 || !m.sessions.conversationFocus {
-		t.Fatalf("wheel did not scroll conversation: %d", m.sessions.scroll)
-	}
-	m, _ = wheel(t, m, m.sessionWidth()+3, paneTop+2, tea.MouseWheelDown)
-	if m.sessions.scroll != 0 {
-		t.Fatalf("wheel down = %d", m.sessions.scroll)
-	}
-	m, cmd := click(t, m, 3, paneTop+3)
-	m = drainCmd(t, m, cmd)
-	if m.sessions.selected != "two" || m.sessions.conversationFocus {
-		t.Fatalf("click did not select the second session: %q", m.sessions.selected)
+	m = pressRun(t, m, "s")
+	if !m.sessions.allHost || !strings.Contains(screen(m), "all projects") || !strings.Contains(screen(m), "another-p") {
+		t.Fatalf("host filter did not show other projects:\n%s", screen(m))
 	}
 }
 
-func TestSessionRefreshKeepsScrolledPosition(t *testing.T) {
-	var lines []string
-	for i := range 60 {
-		lines = append(lines, fmt.Sprintf("line %d", i))
+func TestNewAgentOptionIsUnavailable(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m, err := sessionsModel(t, f).WithKeys(map[string][]string{"session-new": {"ctrl+p"}})
+	if err != nil {
+		t.Fatalf("existing key configuration should remain valid: %v", err)
 	}
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}, messages: map[string][]harness.Message{"one": {{Role: "user", Text: strings.Join(lines, "\n")}}}}
-	m := sessionsModel(t, f)
-	m = pressRun(t, m, "tab", "k", "k")
-	before := m.sessions.scroll
-	messages := append(slices.Clone(m.sessions.messages), harness.Message{Role: "assistant", Text: "new message"})
-	m.applySessionDetails(sessionDetailsMsg{generation: m.sessions.generation, id: "one", messages: messages})
-	if m.sessions.scroll <= before {
-		t.Fatalf("new messages moved the scrolled view: before=%d after=%d", before, m.sessions.scroll)
+	m = pressRun(t, m, "n", "ctrl+p")
+	if m.modal.open || f.createdDir != "" || strings.Contains(screen(m), "new session") {
+		t.Fatal("new-agent option should not be available")
 	}
-}
-
-func TestSessionDiffUsesReviewThemeBackgrounds(t *testing.T) {
-	m, _ := loaded(t)
-	m.sessions.changes = []harness.Change{{File: "a.go", Patch: "-before\n+after"}}
-	lines := strings.Join(m.sessionTranscript(30), "\n")
-	add := lipgloss.NewStyle().Foreground(colorAdd).Background(colorAddBg).Width(30).Render(" +after")
-	del := lipgloss.NewStyle().Foreground(colorDel).Background(colorDelBg).Width(30).Render(" -before")
-	if !strings.Contains(lines, add) || !strings.Contains(lines, del) {
-		t.Fatalf("diff rows do not use the review theme backgrounds: %q", lines)
+	m = pressRun(t, m, "?")
+	if strings.Contains(screen(m), "new session") {
+		t.Fatal("help should not advertise the removed option")
 	}
 }
 
-func TestSessionsKeepDraftsSeparateAndCreateSubagent(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}, {ID: "two", Directory: "/repo-other", Ref: "refs/heads/other"}}}
-	m := sessionsModel(t, f)
-	m = pressRun(t, m, "i")
-	m = typeText(t, m, "draft one")
-	m = pressRun(t, m, "esc", "j", "i")
-	if m.sessions.input.Value() != "" {
-		t.Fatalf("draft leaked to another session: %q", m.sessions.input.Value())
-	}
-	m = typeText(t, m, "draft two")
-	m = pressRun(t, m, "esc", "k")
-	if m.sessions.input.Value() != "draft one" {
-		t.Fatalf("original draft = %q", m.sessions.input.Value())
-	}
-	m = pressRun(t, m, "N")
-	if f.parent != "one" || f.createdDir != "/repo" || f.createdRef != "refs/heads/feature" || f.createdAgent != "general" || m.sessions.selected != "new" || !m.sessions.typing {
-		t.Fatalf("subagent parent=%q dir=%q ref=%q selected=%q", f.parent, f.createdDir, f.createdRef, m.sessions.selected)
-	}
-	m = pressRun(t, m, "esc", "ctrl+t", "n")
-	if f.parent != "" || f.createdDir != "/repo-other" || f.createdRef != "refs/heads/other" {
-		t.Fatalf("new session dir=%q ref=%q parent=%q", f.createdDir, f.createdRef, f.parent)
-	}
-}
-
-func TestCreateWorktreeStartsAnIsolatedSession(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "parent", Directory: "/repo", Ref: "refs/heads/feature"}}}
-	m := sessionsModel(t, f)
-	trees := []string{"/repo"}
-	m.sessions.worktrees = func(context.Context) ([]string, error) { return slices.Clone(trees), nil }
-	m.sessions.createWorktree = func(_ context.Context, dir, branch string) (string, error) {
-		if dir != "/repo" || branch != "agent/task" {
-			return "", errors.New("wrong worktree request")
+func TestWorktreeAndChildSessionCreationRemainAvailable(t *testing.T) {
+	t.Run("child", func(t *testing.T) {
+		f := &fakeHarness{list: []harness.Session{{ID: "parent", Directory: "/repo", Ref: "refs/heads/feature"}}}
+		m := pressRun(t, sessionsModel(t, f), "N")
+		if f.parent != "parent" || f.createdAgent != "general" || m.sessions.selected != "new" {
+			t.Fatalf("child session was not created: %+v", f)
 		}
-		path := "/repo-worktrees/agent/task"
-		trees = append(trees, path)
-		return path, nil
-	}
-	m.sessions.reference = func(_ context.Context, dir string) (string, error) {
-		if dir == "/repo-worktrees/agent/task" {
-			return "refs/heads/agent/task", nil
+	})
+	t.Run("worktree", func(t *testing.T) {
+		f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
+		m := pressRun(t, sessionsModel(t, f), "ctrl+n")
+		m = typeText(t, m, "topic")
+		m = pressRun(t, m, "ctrl+s")
+		if f.createdDir != "/repo-worktrees/topic" || m.sessions.selected != "new" {
+			t.Fatalf("worktree session was not created: directory=%q selected=%q", f.createdDir, m.sessions.selected)
 		}
-		return "refs/heads/feature", nil
-	}
-	m = pressRun(t, m, "ctrl+n")
-	if !m.sessions.creatingTree || !m.sessions.typing {
-		t.Fatal("new worktree should ask for a branch name")
-	}
-	m = typeText(t, m, "agent/task")
-	m = pressRun(t, m, "ctrl+s")
-	if f.createdDir != "/repo-worktrees/agent/task" || f.createdRef != "refs/heads/agent/task" || m.sessions.selected != "new" {
-		t.Fatalf("new session dir=%q ref=%q selected=%q", f.createdDir, f.createdRef, m.sessions.selected)
-	}
+	})
 }
 
-func TestChooseSubagentWhenSeveralAreAvailable(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "parent", Directory: "/repo", Ref: "refs/heads/feature"}}, agents: []harness.Agent{{ID: "general", Name: "General"}, {ID: "explore", Name: "Explore"}}}
+func TestAgentTableLayoutAndMouseRows(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{
+		{ID: "one", Agent: "builder", Title: "A longer description", Product: "Another", Model: "vendor/model", Directory: "/repo", Ref: "refs/heads/feature", Running: true, UsageKnown: true, Usage: harness.Usage{Input: 1100, Output: 200, Cost: 1.2345}},
+		{ID: "two", Agent: "planner", Title: "Second description", Directory: "/repo", Ref: "refs/heads/feature"},
+	}, changes: []harness.Change{{Additions: 12, Deletions: 3}}}
 	m := sessionsModel(t, f)
-	m = pressRun(t, m, "N")
-	if len(m.sessions.choices) != 2 || !strings.Contains(screen(m), "Explore") {
-		t.Fatal("should offer the available subagents")
+	lines := m.sessionLines()
+	if len(lines) != 7 || strings.TrimSpace(ansi.Strip(lines[1])) != "" || strings.TrimSpace(ansi.Strip(lines[3])) != "" {
+		t.Fatalf("rows should have centered content: %q", lines)
 	}
-	m = pressRun(t, m, "j", "enter")
-	if f.parent != "parent" || f.createdAgent != "explore" {
-		t.Fatalf("created parent=%q agent=%q", f.parent, f.createdAgent)
+	header, row := ansi.Strip(lines[0]), ansi.Strip(lines[2])
+	if got, want := strings.Fields(header), []string{"agent", "description", "repository", "branch", "+", "-", "product", "model", "tokens", "cost"}; !slices.Equal(got, want) {
+		t.Fatalf("column order = %v, want %v", got, want)
 	}
-}
-
-func TestSessionReviewUsesStoredBranchAndBindsOlderSessions(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "old", Directory: "/repo", Ref: "refs/heads/old"}}}
-	m := sessionsModel(t, f)
-	m = pressRun(t, m, "r")
-	if m.tab != tabAgent || m.reviewRef != "refs/heads/old" || m.svc.Branch() != "old" {
-		t.Fatalf("review tab=%d ref=%q branch=%q", m.tab, m.reviewRef, m.svc.Branch())
-	}
-	f = &fakeHarness{list: []harness.Session{{ID: "legacy", Directory: "/repo"}}}
-	m = sessionsModel(t, f)
-	m = pressRun(t, m, "r")
-	if !m.sessions.binding || !strings.Contains(screen(m), "no recorded branch") {
-		t.Fatal("legacy session should ask for its branch")
-	}
-	m = typeText(t, m, "old")
-	m = pressRun(t, m, "ctrl+s")
-	if m.tab != tabAgent || m.reviewRef != "refs/heads/old" || f.list[0].Ref != "refs/heads/old" {
-		t.Fatalf("binding not saved: tab=%d ref=%q session=%+v", m.tab, m.reviewRef, f.list[0])
-	}
-}
-
-func TestPastSessionWithRemovedWorktreeReviewsItsOwnBranch(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "old", Title: "Past", Directory: "/removed", Ref: "refs/heads/old"}}, messages: map[string][]harness.Message{"old": {{Role: "user", Text: "earlier conversation"}}}}
-	m := sessionsModel(t, f)
-	if m.sessions.selected != "old" || !strings.Contains(screen(m), "worktree missing") || !strings.Contains(screen(m), "earlier conversation") {
-		t.Fatalf("past session missing:\n%s", screen(m))
-	}
-	owner := ""
-	m.sessions.review = func(_ context.Context, dir, sessionDir, ref string) (Model, error) {
-		owner = sessionDir
-		return New(review.NewService(sample, &fakeStore{viewed: map[string]string{}}, nil, strings.TrimPrefix(ref, "refs/heads/")), dir, "main"), nil
-	}
-	m = pressRun(t, m, "r")
-	if m.tab != tabAgent || m.svc.Branch() != "old" || m.root != "/repo" || owner != "/removed" || m.reviewSessionDir != "/removed" {
-		t.Fatalf("wrong past review root=%q owner=%q branch=%q", m.root, owner, m.svc.Branch())
-	}
-	m = pressRun(t, m, "S")
-	if !strings.Contains(m.warning, "worktree is unavailable") || len(f.prompts) != 0 {
-		t.Fatal("should not send comments to another worktree")
-	}
-}
-
-func TestSessionReviewShowsConversationBesideDiff(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: "Agent", Directory: "/repo", Ref: "refs/heads/feature"}}, messages: map[string][]harness.Message{"one": {{Role: "user", Text: "please fix this"}, {Role: "assistant", Text: "working on it"}}}}
-	m := sessionsModel(t, f)
-	m = pressRun(t, m, "r")
-	if !m.sessionPaneVisible() || !strings.Contains(screen(m), "diff") || !strings.Contains(screen(m), "working on it") {
-		t.Fatalf("review and agent are not both visible:\n%s", screen(m))
-	}
-	for range 6 {
-		if m.focus == focusSession {
-			break
+	for _, pair := range [][2]string{{"agent", "builder"}, {"description", "A longer description"}, {"product", "Another"}, {"model", "vendor/model"}} {
+		if lipgloss.Width(header[:strings.Index(header, pair[0])]) != lipgloss.Width(row[:strings.Index(row, pair[1])]) {
+			t.Errorf("%s column is misaligned: %q / %q", pair[0], header, row)
 		}
-		m = pressRun(t, m, "tab")
 	}
-	if m.focus != focusSession {
-		t.Fatal("could not focus the agent pane")
+	for _, pair := range [][2]string{{"+", "+12"}, {"-", "-3"}} {
+		headerEnd := strings.Index(header, pair[0]) + len(pair[0])
+		rowEnd := strings.Index(row, pair[1]) + len(pair[1])
+		if headerEnd < len(pair[0]) || rowEnd < len(pair[1]) || lipgloss.Width(header[:headerEnd]) != lipgloss.Width(row[:rowEnd]) {
+			t.Errorf("%s column is misaligned: %q / %q", pair[0], header, row)
+		}
 	}
-	m = pressRun(t, m, "i")
-	m = typeText(t, m, "follow up")
-	m = pressRun(t, m, "ctrl+s")
-	if !slices.Contains(f.prompts, "/repo|one|follow up") {
-		t.Fatalf("prompt was not sent: %v", f.prompts)
+	if lipgloss.Width(row) != m.width-2 || !strings.Contains(row, spinnerFrames[m.spin%len(spinnerFrames)]) || !strings.HasSuffix(row, "$1.23") {
+		t.Fatalf("table row width, activity or cost is incorrect: %q", row)
 	}
-	m = pressRun(t, m, "esc", "P")
-	if m.sessionPaneVisible() || m.focus != focusDiff {
-		t.Fatal("P should hide the pane and return focus to the diff")
+	next := update(t, m, statusTickMsg{})
+	if !strings.Contains(ansi.Strip(next.sessionLines()[2]), spinnerFrames[next.spin%len(spinnerFrames)]) || strings.Contains(ansi.Strip(next.sessionsStatus()), spinnerFrames[next.spin%len(spinnerFrames)]) {
+		t.Fatal("activity animation should appear in the table, not the status line")
 	}
-	m = pressRun(t, m, "P")
-	if !m.sessionPaneVisible() {
-		t.Fatal("P should restore the agent pane")
-	}
-}
-
-func TestReviewConnectsAndSendsToTheNativeSession(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: "Task", Directory: "/repo", Ref: "refs/heads/feature"}}}
-	base := sessionsModel(t, f)
-	m := withComment(t, &fakeAgent{})
-	m.root, m.sessions = "/repo", base.sessions
-	m.sessions.client = nil
-	m = pressRun(t, m, "S")
-	if len(f.prompts) != 1 || !strings.HasPrefix(f.prompts[0], "/repo|one|") || len(m.comments) == 0 || !m.comments[0].Sent {
-		t.Fatalf("review comment not sent to native session: prompts=%v comments=%+v", f.prompts, m.comments)
-	}
-	if cmd := m.applyReviewConnect(reviewConnectMsg{directory: "/other", client: f}); cmd != nil {
-		t.Fatal("accepted stale connection")
+	clicked, cmd := m.sessionsMouse(tea.MouseClickMsg{X: 3, Y: paneTop + 6, Button: tea.MouseLeft})
+	m = drainCmd(t, clicked.(Model), cmd)
+	if m.sessions.selected != "two" {
+		t.Fatalf("click in second three-line row selected %q", m.sessions.selected)
 	}
 }
 
-func TestReviewFallsBackWhenOpenCodeIsUnavailable(t *testing.T) {
-	external := &fakeAgent{panes: []review.AgentPane{{ID: "w1", Name: "Claude Code"}}}
-	m := withComment(t, external)
-	m.root = "/repo"
-	m.sessions.connect = func(context.Context) (harness.Client, error) { return nil, errors.New("not installed") }
-	m = pressRun(t, m, "S")
-	if len(external.sent) != 1 || external.sent[0].ID != "w1" {
-		t.Fatalf("external session did not receive comment: %+v", external.sent)
-	}
-}
-
-func TestReviewAgentPaneMouseScrollAndFocus(t *testing.T) {
-	var lines []string
-	for i := range 70 {
-		lines = append(lines, fmt.Sprintf("line %d", i))
-	}
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}, messages: map[string][]harness.Message{"one": {{Role: "user", Text: strings.Join(lines, "\n")}}}}
-	m := pressRun(t, sessionsModel(t, f), "r")
-	m, _ = wheel(t, m, m.reviewWidth()+2, paneTop+2, tea.MouseWheelUp)
-	if m.focus != focusSession || m.sessions.scroll != 3 {
-		t.Fatalf("review agent scroll=%d focus=%d", m.sessions.scroll, m.focus)
-	}
-	m, _ = wheel(t, m, m.reviewWidth()+2, paneTop+2, tea.MouseWheelDown)
-	if m.sessions.scroll != 0 {
-		t.Fatal("mouse wheel did not scroll toward the bottom")
-	}
-	m, _ = click(t, m, m.reviewWidth()+2, paneTop+m.panesHeight()-3)
-	if !m.sessions.typing {
-		t.Fatal("clicking the agent input should focus it")
-	}
-}
-
-func TestSessionPermissionAndForms(t *testing.T) {
-	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}, permissions: []harness.Permission{{ID: "p1", Action: "shell", Resources: []string{"git status"}}}}
+func TestAgentDescriptionWidthIsLimited(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: strings.Repeat("long description ", 20), Directory: "/repo", Ref: "refs/heads/feature"}}}
 	m := sessionsModel(t, f)
-	if !strings.Contains(screen(m), "git status") {
-		t.Fatal("permission details missing")
-	}
-	m = pressRun(t, m, "a")
-	if f.permissionDecision != "once" {
-		t.Fatalf("permission decision = %q", f.permissionDecision)
-	}
-	m = pressRun(t, m, "A")
-	if f.permissionDecision != "always" {
-		t.Fatalf("permission decision = %q", f.permissionDecision)
-	}
-	m = pressRun(t, m, "d")
-	if f.permissionDecision != "reject" {
-		t.Fatalf("permission decision = %q", f.permissionDecision)
-	}
-	f.forms = []harness.Form{{ID: "f1", SessionID: "one", Title: "Continue?", Fields: []map[string]any{{"key": "answer", "type": "string"}}}}
-	m.sessions.forms = f.forms
-	m = pressRun(t, m, "i")
-	m = typeText(t, m, "yes")
-	m = pressRun(t, m, "ctrl+s")
-	if f.formID != "f1" || f.answers["answer"] != "yes" {
-		t.Fatalf("form answer = %q %v", f.formID, f.answers)
-	}
-	m = pressRun(t, m, "esc", "ctrl+x")
-	if !f.interrupted {
-		t.Fatal("interrupt not sent")
+	for _, width := range []int{120, 200} {
+		m.width = width
+		lines := m.sessionLines()
+		header := ansi.Strip(lines[0])
+		description := strings.Index(header, "description")
+		repository := strings.Index(header, "repository")
+		if description < 0 || repository < 0 || lipgloss.Width(header[description:repository]) > min(32, width/5)+2 {
+			t.Fatalf("description column too wide at %d: %q", width, header)
+		}
+		if got := lipgloss.Width(lines[2]); got != width-2 {
+			t.Fatalf("row width = %d, want %d", got, width-2)
+		}
 	}
 }
 
-func TestHistoricalReviewDoesNotOpenTheWrongWorktreeFile(t *testing.T) {
-	m, _ := loaded(t)
-	m.root = t.TempDir()
-	if err := os.WriteFile(filepath.Join(m.root, "README.md"), []byte("other branch"), 0o644); err != nil {
-		t.Fatal(err)
+func TestSessionBranchFallsBackOnlyForSingleWorktree(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "old", Directory: "/repo"}, {ID: "other", Directory: "/elsewhere"}}}
+	m := sessionsModel(t, f)
+	m.sessions.worktrees = func(context.Context) ([]string, error) { return []string{"/repo"}, nil }
+	m.sessions.loading = false
+	m = drainCmd(t, m, m.loadSessions())
+	if got := m.sessionBranch(m.sessions.list[0]); got != "feature" || m.sessions.list[0].Ref != "" {
+		t.Fatalf("fallback branch = %q, recorded ref = %q", got, m.sessions.list[0].Ref)
 	}
-	m.reviewRef = "refs/heads/old"
-	m.sessions.reference = func(context.Context, string) (string, error) { return "refs/heads/current", nil }
-	cmd := m.openFile()
-	if cmd == nil {
-		t.Fatal("expected branch validation")
+	if got := m.sessionBranch(m.sessions.list[1]); got != "branch unknown" {
+		t.Fatalf("unrelated session branch = %q", got)
 	}
-	updated, next := m.Update(cmd())
-	m = updated.(Model)
-	if next != nil || !strings.Contains(m.warning, "not checked out") {
-		t.Fatalf("opened wrong file or omitted warning: %q", m.warning)
+	m.sessions.list[0].Ref = "refs/heads/recorded"
+	if got := m.sessionBranch(m.sessions.list[0]); got != "recorded" {
+		t.Fatalf("recorded branch replaced by fallback: %q", got)
 	}
-	m.sessions.reference = func(context.Context, string) (string, error) { return "refs/heads/old", nil }
-	cmd = m.openFile()
-	updated, next = m.Update(cmd())
-	if updated.(Model).warning != m.warning || next == nil {
-		t.Fatal("matching worktree should allow opening the editor")
+	m.sessions.list[0].Ref = ""
+	m.sessions.trees = append(m.sessions.trees, "/linked")
+	if got := m.sessionBranch(m.sessions.list[0]); got != "branch unknown" {
+		t.Fatalf("fallback used with linked worktrees: %q", got)
 	}
 }
 
-func TestFormAnswer(t *testing.T) {
+func TestSessionMetricsUseBranchDiffAndKeepLastSuccess(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{
+		{ID: "one", Directory: "/repo", Ref: "refs/heads/feature", Running: true},
+		{ID: "two", Directory: "/repo", Ref: "refs/heads/feature"},
+	}, changes: []harness.Change{{Additions: 99, Deletions: 99}}}
+	m := sessionsModel(t, f)
+	calls, fail := 0, false
+	additions := 7
+	m.sessions.diff = func(_ context.Context, dir, base, ref string, live bool) ([]review.File, error) {
+		calls++
+		if dir != "/repo" || base != m.base || ref != "refs/heads/feature" || !live {
+			t.Errorf("unexpected diff: %q %q %q %v", dir, base, ref, live)
+		}
+		if fail {
+			return nil, errors.New("temporary failure")
+		}
+		return []review.File{{Additions: additions, Deletions: 2}}, nil
+	}
+	m.sessions.metrics = map[string]sessionMetrics{"one": {known: true, additions: 3, deletions: 1}, "two": {known: true, additions: 3, deletions: 1}}
+	cmd := m.loadSessionMetrics()
+	if cmd == nil || m.sessions.metrics["one"].additions != 3 || m.loadSessionMetrics() != nil {
+		t.Fatal("refresh should retain previous totals and avoid overlapping requests")
+	}
+	m.applySessionMetrics(cmd().(sessionMetricsMsg))
+	if calls != 1 || m.sessions.metrics["one"].additions != 7 || m.sessions.metrics["two"].additions != 7 {
+		t.Fatalf("branch totals not shared: calls=%d metrics=%+v", calls, m.sessions.metrics)
+	}
+	fail = true
+	m.applySessionMetrics(m.loadSessionMetrics()().(sessionMetricsMsg))
+	if m.sessions.metrics["one"].additions != 7 {
+		t.Fatal("failed refresh should not erase the last totals")
+	}
+	fail, additions = false, 11
+	m.applySessionMetrics(m.loadSessionMetrics()().(sessionMetricsMsg))
+	if m.sessions.metrics["one"].additions != 11 || m.sessions.metrics["one"].deletions != 2 {
+		t.Fatalf("updated branch totals = %+v", m.sessions.metrics["one"])
+	}
+}
+
+func TestSessionMetricsChooseWorktreeOrHistoricalBranch(t *testing.T) {
 	for _, tc := range []struct {
-		kind, input, want string
-		bad               bool
+		name, dir, ref, wantDir, wantRef string
+		trees                            []string
+		allHost, live, wantRequest       bool
 	}{
-		{"string", "yes", "yes", false}, {"integer", "42", "42", false}, {"number", "1.5", "1.5", false}, {"boolean", "true", "true", false}, {"integer", "x", "", true}, {"boolean", "maybe", "", true}, {"external", "x", "", true},
+		{name: "checked out worktree", dir: "/linked", ref: "refs/heads/topic", trees: []string{"/repo", "/linked"}, wantDir: "/linked", wantRef: "refs/heads/topic", live: true, wantRequest: true},
+		{name: "removed worktree", dir: "/removed", ref: "refs/heads/topic", trees: []string{"/repo"}, wantDir: "/repo", wantRef: "refs/heads/topic", wantRequest: true},
+		{name: "single worktree fallback", dir: "/repo", trees: []string{"/repo"}, wantDir: "/repo", wantRef: "refs/heads/feature", live: true, wantRequest: true},
+		{name: "unknown with linked worktree", dir: "/repo", trees: []string{"/repo", "/linked"}},
+		{name: "unrelated host project", dir: "/other", ref: "refs/heads/topic", trees: []string{"/repo"}, allHost: true},
 	} {
-		t.Run(tc.kind+tc.input, func(t *testing.T) {
-			got, err := formAnswer(harness.Form{Fields: []map[string]any{{"key": "x", "type": tc.kind}}}, tc.input)
-			if (err != nil) != tc.bad || !tc.bad && fmt.Sprint(got["x"]) != tc.want {
-				t.Fatalf("answer=%v err=%v", got, err)
+		t.Run(tc.name, func(t *testing.T) {
+			m := sessionsModel(t, &fakeHarness{})
+			m.sessions.list = []harness.Session{{ID: "one", Directory: tc.dir, Ref: tc.ref}}
+			m.sessions.trees, m.sessions.currentBranch, m.sessions.allHost = tc.trees, "refs/heads/feature", tc.allHost
+			called := false
+			m.sessions.diff = func(_ context.Context, dir, _ string, ref string, live bool) ([]review.File, error) {
+				called = true
+				if dir != tc.wantDir || ref != tc.wantRef || live != tc.live {
+					t.Errorf("diff target = %q %q %v", dir, ref, live)
+				}
+				return []review.File{{Additions: 2}}, nil
+			}
+			cmd := m.loadSessionMetrics()
+			if (cmd != nil) != tc.wantRequest {
+				t.Fatalf("request = %v, want %v", cmd != nil, tc.wantRequest)
+			}
+			if cmd != nil {
+				m.applySessionMetrics(cmd().(sessionMetricsMsg))
+				if !called || m.sessions.metrics["one"].additions != 2 {
+					t.Fatal("diff totals were not applied")
+				}
 			}
 		})
 	}
-	if _, err := formAnswer(harness.Form{Fields: []map[string]any{{"type": "string"}}}, "x"); err == nil {
-		t.Fatal("accepted missing field key")
+}
+
+func TestFormatUsageRoundsWholeUnits(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 999: "999", 1200: "1k", 1500: "2k", 999500: "1M", 1_500_000: "2M"} {
+		if got := formatUsage(n); got != want {
+			t.Errorf("formatUsage(%d) = %q, want %q", n, got, want)
+		}
 	}
-	options := []any{map[string]any{"value": "yes", "label": "Approve"}, map[string]any{"value": "no", "label": "Reject"}}
-	single := harness.Form{Fields: []map[string]any{{"key": "choice", "type": "string", "options": options}}}
-	if a, err := formAnswer(single, "2"); err != nil || a["choice"] != "no" {
-		t.Fatalf("option answer=%v err=%v", a, err)
+}
+
+func TestAgentStatusShowsPendingQuestionAndPermission(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{
+		{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"},
+		{ID: "two", Directory: "/repo", Ref: "refs/heads/feature"},
+	}}
+	m := sessionsModel(t, f)
+	m.err, m.warning, m.notice = nil, "", ""
+	m = update(t, m, sessionDetailsMsg{generation: m.sessions.generation, id: "one", forms: []harness.Form{{ID: "form"}}})
+	if got := screen(m); !strings.Contains(got, "agent waiting for an answer") {
+		t.Fatalf("missing question notification:\n%s", got)
 	}
-	if a, err := formAnswer(single, "approve"); err != nil || a["choice"] != "yes" {
-		t.Fatalf("label answer=%v err=%v", a, err)
+	m.shownAt = now().Add(-2 * statusFor)
+	m = update(t, m, statusTickMsg{})
+	if _, message := m.status(); message != "agent waiting for an answer" {
+		t.Fatalf("question notification expired: %q", message)
 	}
-	multi := harness.Form{Fields: []map[string]any{{"key": "choices", "type": "multiselect", "options": options}}}
-	if a, err := formAnswer(multi, "1, Reject"); err != nil || !slices.Equal(a["choices"].([]string), []string{"yes", "no"}) {
-		t.Fatalf("multiple answer=%v err=%v", a, err)
+	m = update(t, m, sessionDetailsMsg{generation: m.sessions.generation, id: "one", forms: []harness.Form{{ID: "form"}}, permissions: []harness.Permission{{ID: "permission"}}})
+	if got := screen(m); !strings.Contains(got, "agent blocked: permission required") {
+		t.Fatalf("missing permission notification:\n%s", got)
 	}
-	form := harness.Form{Fields: []map[string]any{{"key": "a"}, {"key": "b"}}}
-	if a, err := formAnswer(form, `{"a":"x","b":2}`); err != nil || a["a"] != "x" {
-		t.Fatalf("JSON answer=%v err=%v", a, err)
+	m.err = errors.New("connection failed")
+	if _, message := m.status(); message != "connection failed" {
+		t.Fatalf("errors should take precedence: %q", message)
 	}
-	if _, err := formAnswer(form, `x`); err == nil {
-		t.Fatal("accepted invalid JSON")
+	m.err = nil
+	m = update(t, m, sessionDetailsMsg{generation: m.sessions.generation, id: "one"})
+	if _, message := m.status(); message != "" {
+		t.Fatalf("notification did not clear: %q", message)
+	}
+	m = update(t, m, sessionDetailsMsg{generation: m.sessions.generation, id: "one", forms: []harness.Form{{ID: "form"}}})
+	m = pressRun(t, m, "j")
+	if m.sessions.selected != "two" {
+		t.Fatal("did not select the other agent")
+	}
+	if _, message := m.status(); message != "" {
+		t.Fatalf("previous agent's notification leaked: %q", message)
+	}
+	m = update(t, m, sessionDetailsMsg{generation: m.sessions.generation, id: "one", permissions: []harness.Permission{{ID: "stale"}}})
+	if _, message := m.status(); message != "" {
+		t.Fatalf("stale notification leaked: %q", message)
+	}
+}
+
+func TestAgentStatusAppearsInMatchingReview(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := sessionsModel(t, f)
+	m.err, m.warning, m.notice = nil, "", ""
+	m.tab, m.reviewRef, m.reviewSessionDir = tabAgent, "refs/heads/feature", "/repo"
+	m.sessions.forms = []harness.Form{{ID: "form"}}
+	if got := ansi.Strip(m.statusLine()); !strings.Contains(got, "agent waiting for an answer") {
+		t.Fatalf("missing review notification: %q", got)
+	}
+	m.reviewRef = "refs/heads/other"
+	if _, message := m.status(); message != "" {
+		t.Fatalf("unrelated review shows notification: %q", message)
+	}
+	m.tab = tabPulls
+	if _, message := m.status(); message != "" {
+		t.Fatalf("pull request tab shows notification: %q", message)
+	}
+}
+
+func TestAgentPromptModalSendsToSelectedSession(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: "Build", Directory: "/repo", Ref: "refs/heads/feature"}, {ID: "two", Title: "Plan", Directory: "/repo-other", Ref: "refs/heads/other"}}}
+	m := sessionsModel(t, f)
+	m = pressRun(t, m, "j", "p")
+	if !m.modal.open || m.modal.kind != modalSessionPrompt || !strings.Contains(screen(m), "prompt · Plan") {
+		t.Fatal("p should open the prompt modal for the selected session")
+	}
+	m = typeText(t, m, "Please fix **this**")
+	m = pressRun(t, m, "ctrl+s")
+	if m.modal.open || !slices.Contains(f.prompts, "/repo-other|two|Please fix **this**") {
+		t.Fatalf("prompt was not sent to selected session: prompts=%v modal=%v", f.prompts, m.modal.open)
+	}
+}
+
+func TestAgentPromptModalRejectsEmptyAndCancels(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := pressRun(t, sessionsModel(t, f), "p", "ctrl+s")
+	if !m.modal.open || len(f.prompts) != 0 || !strings.Contains(m.warning, "write something") {
+		t.Fatal("empty prompt should remain open and not send")
+	}
+	m = typeText(t, m, "do not send")
+	m = pressRun(t, m, "esc", "esc")
+	if m.modal.open || len(f.prompts) != 0 {
+		t.Fatal("canceling the prompt should not send")
+	}
+}
+
+func TestAgentPromptFailurePreservesText(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := pressRun(t, sessionsModel(t, f), "p")
+	m = typeText(t, m, "Keep this prompt")
+	f.err = errors.New("agent unavailable")
+	m = pressRun(t, m, "ctrl+s")
+	if !m.modal.open || m.modal.area.Value() != "Keep this prompt" || !strings.Contains(m.modal.warning, "agent unavailable") {
+		t.Fatalf("failed prompt lost text: modal=%v text=%q warning=%q", m.modal.open, m.modal.area.Value(), m.modal.warning)
+	}
+}
+
+func TestAgentPromptWorksWithoutBranchMetadata(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo"}}}
+	m := pressRun(t, sessionsModel(t, f), "p")
+	m = typeText(t, m, "fix it")
+	m = pressRun(t, m, "ctrl+s")
+	if m.modal.open || !slices.Contains(f.prompts, "/repo|one|fix it") {
+		t.Fatal("a direct session prompt should not require review branch metadata")
+	}
+	m, _ = loaded(t)
+	m.tab = tabSessions
+	m = pressRun(t, m, "p")
+	if m.modal.open || !strings.Contains(m.warning, "select an agent session") {
+		t.Fatal("p without selection should show an actionable warning")
+	}
+}
+
+func TestAgentPromptBindingCanBeChanged(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo"}}}
+	m := sessionsModel(t, f)
+	m.keys.SessionPrompt.SetKeys("ctrl+p")
+	m = pressRun(t, m, "p")
+	if m.modal.open {
+		t.Fatal("default prompt key should stop working after rebinding")
+	}
+	m = pressRun(t, m, "ctrl+p")
+	if !m.modal.open || m.modal.kind != modalSessionPrompt {
+		t.Fatal("rebound prompt key should open the modal")
+	}
+}
+
+func TestAgentTableRefreshKeepsRowsVisible(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: "Build", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := sessionsModel(t, f)
+	m.sessions.loading = true
+	out := screen(m)
+	if !strings.Contains(out, "Build") || strings.Contains(out, " loading…") || strings.Contains(out, "OpenCode terminal") {
+		t.Fatal("background refresh should keep table rows without a terminal preview")
+	}
+}
+
+func TestSessionBranchUsesOnlyRecordedBranch(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{
+		{ID: "legacy", Directory: "/repo"},
+		{ID: "old", Directory: "/repo", Ref: "refs/heads/old"},
+		{ID: "feature", Directory: "/repo", Ref: "refs/heads/feature"},
+		{ID: "missing", Directory: "/removed"},
+	}}
+	m := sessionsModel(t, f)
+	for i, want := range []string{"branch unknown", "old", "feature", "branch unknown"} {
+		if got := m.sessionBranch(m.sessions.list[i]); got != want {
+			t.Errorf("branch for %s = %q, want %q", m.sessions.list[i].ID, got, want)
+		}
+	}
+	if out := screen(m); strings.Contains(out, "(unbound)") || strings.Contains(out, "worktree: ") || m.sessions.list[0].Ref != "" {
+		t.Fatal("session without a recorded branch should not be assigned the worktree branch")
+	}
+}
+
+func TestSessionDeleteRequiresConfirmation(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}, {ID: "two", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := sessionsModel(t, f)
+	m = pressRun(t, m, "d")
+	if !m.sessions.deleteConfirm || !strings.Contains(m.warning, "press dd again") || len(f.list) != 2 {
+		t.Fatal("first dd key should only ask for confirmation")
+	}
+	m = pressRun(t, m, "d")
+	if len(f.list) != 1 || slices.ContainsFunc(f.list, func(s harness.Session) bool { return s.ID == "one" }) {
+		t.Fatalf("session was not deleted: %+v", f.list)
+	}
+	m = pressRun(t, m, "d")
+	m = pressRun(t, m, "d")
+	if len(f.list) != 0 {
+		t.Fatalf("all selected sessions should be deletable: %+v", f.list)
+	}
+}
+
+func TestSessionUsageAndFileTotals(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature", Model: "anthropic/claude-sonnet", UsageKnown: true, Usage: harness.Usage{Input: 1200, Output: 300, Cost: 0.0242}}}, messages: map[string][]harness.Message{"one": {{Role: "assistant", Text: "working"}}}}
+	m := sessionsModel(t, f)
+	if got := screen(m); !strings.Contains(got, "anthropic/claude-sonnet") || !strings.Contains(got, "2k") || !strings.Contains(got, "$0.02") {
+		t.Fatalf("usage table = %q", got)
+	}
+	if got := m.sessionsStatus(); strings.Contains(got, "anthropic/") || strings.Contains(got, "$0.02") {
+		t.Fatalf("usage should not appear in status: %q", got)
+	}
+	m.sessions.changes = []harness.Change{{File: "a.go", Additions: 3, Deletions: 2, Patch: "-old\n+new"}}
+	transcript := strings.Join(m.sessionTranscript(m.width-m.sessionWidth()-2), "\n")
+	if !strings.Contains(transcript, "a.go") || strings.Contains(transcript, "-old") || strings.Contains(transcript, "+new") {
+		t.Fatalf("conversation should show totals only: %q", transcript)
+	}
+}
+
+func TestSessionTableNavigation(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}, {ID: "two", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := sessionsModel(t, f)
+	m = pressRun(t, m, "j")
+	if m.sessions.selected != "two" {
+		t.Fatalf("table down should select two: %q", m.sessions.selected)
+	}
+	m = pressRun(t, m, "k")
+	if m.sessions.selected != "one" {
+		t.Fatalf("table up should select one: %q", m.sessions.selected)
+	}
+	m, _ = wheel(t, m, 3, paneTop+3, tea.MouseWheelDown)
+	if m.sessions.selected != "two" {
+		t.Fatalf("mouse wheel should select table row: %q", m.sessions.selected)
+	}
+}
+
+func TestRemovedConversationHighlighting(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := sessionsModel(t, f)
+	if strings.Contains(screen(m), "conversation") {
+		t.Fatal("Agents table should not render a conversation pane")
 	}
 }

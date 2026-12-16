@@ -57,9 +57,9 @@ type keyMap struct {
 	SessionsTab     key.Binding
 	AgentTab        key.Binding
 	PullsTab        key.Binding
-	SessionNew      key.Binding
 	SessionChild    key.Binding
 	SessionInput    key.Binding
+	SessionPrompt   key.Binding
 	SessionTree     key.Binding
 	SessionWorktree key.Binding
 	SessionReview   key.Binding
@@ -68,6 +68,8 @@ type keyMap struct {
 	SessionAlways   key.Binding
 	SessionDeny     key.Binding
 	SessionStop     key.Binding
+	SessionQuestion key.Binding
+	SessionDelete   key.Binding
 	NextFilter      key.Binding
 	EditPR          key.Binding
 	ChangeBase      key.Binding
@@ -180,9 +182,9 @@ func defaultKeys(leader string) keyMap {
 		SessionsTab:     bind("1"),
 		AgentTab:        bind("2"),
 		PullsTab:        bind("3"),
-		SessionNew:      bind("n"),
 		SessionChild:    bind("N"),
 		SessionInput:    bind("i"),
+		SessionPrompt:   bind("p"),
 		SessionTree:     bind("ctrl+t"),
 		SessionWorktree: bind("ctrl+n"),
 		SessionReview:   bind("r"),
@@ -191,6 +193,8 @@ func defaultKeys(leader string) keyMap {
 		SessionAlways:   bind("A"),
 		SessionDeny:     bind("d"),
 		SessionStop:     bind("ctrl+x"),
+		SessionQuestion: bind("i"),
+		SessionDelete:   bind("d d"),
 		NextFilter:      bind("s"),
 		EditPR:          bind("g e"),
 		ChangeBase:      bind("g b"),
@@ -265,6 +269,9 @@ func (k *keyMap) override(keys map[string][]string) error {
 	bindings := map[string]*key.Binding{}
 	collectBindings(reflect.ValueOf(k).Elem(), "", bindings)
 	for _, name := range slices.Sorted(maps.Keys(keys)) {
+		if name == "session-new" {
+			continue
+		}
 		b, ok := bindings[name]
 		if !ok {
 			return fmt.Errorf("unknown key binding %q", name)
@@ -415,10 +422,9 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "review the branch's pull request", keys: []key.Binding{k.OpenDiff}},
 		}},
 		{"agents", []hint{
-			{desc: "new session", keys: []key.Binding{k.SessionNew}},
 			{desc: "new subagent session", keys: []key.Binding{k.SessionChild}},
-			{desc: "write a prompt", keys: []key.Binding{k.SessionInput}},
-			{desc: "cycle the worktree for new sessions", keys: []key.Binding{k.SessionTree}},
+			{desc: "send a prompt to the selected agent", keys: []key.Binding{k.SessionPrompt}},
+			{desc: "cycle the parent worktree", keys: []key.Binding{k.SessionTree}},
 			{desc: "create a worktree and start an agent", keys: []key.Binding{k.SessionWorktree}},
 			{desc: "review the selected session's worktree", keys: []key.Binding{k.SessionReview}},
 			{desc: "show or hide the agent beside the review", keys: []key.Binding{k.SessionPane}},
@@ -426,6 +432,7 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "always allow a permission", keys: []key.Binding{k.SessionAlways}},
 			{desc: "deny a permission", keys: []key.Binding{k.SessionDeny}},
 			{desc: "interrupt the selected session", keys: []key.Binding{k.SessionStop}},
+			{desc: "delete the selected session", keys: []key.Binding{k.SessionDelete}},
 		}},
 		{"pull requests", []hint{
 			{desc: "change the pull request filter", keys: []key.Binding{k.NextFilter}},

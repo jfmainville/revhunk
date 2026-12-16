@@ -16,6 +16,8 @@ type fakeClient struct {
 	err           error
 }
 
+func (f *fakeClient) AllSessions(context.Context) ([]Session, error) { return f.sessions, f.err }
+
 func (f *fakeClient) Sessions(_ context.Context, dir string) ([]Session, error) {
 	f.dir = dir
 	return f.sessions, f.err
@@ -26,6 +28,11 @@ func (f *fakeClient) Create(_ context.Context, dir, parent, ref, agent string) (
 	return f.created, f.err
 }
 
+func (f *fakeClient) CreateWithOptions(context.Context, string, string, string, string, string) (Session, error) {
+	return f.created, f.err
+}
+func (f *fakeClient) Remove(context.Context, string, string) error    { return f.err }
+func (f *fakeClient) Models(context.Context, string) ([]Model, error) { return nil, f.err }
 func (f *fakeClient) Prompt(_ context.Context, dir, id, text string) error {
 	f.dir, f.id, f.text = dir, id, text
 	return f.err

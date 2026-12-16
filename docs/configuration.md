@@ -70,7 +70,6 @@ open-file = ["g f"]
 sessions-tab = ["1"]
 agent-tab = ["2"]
 pulls-tab = ["3"]
-session-new = ["n"]
 session-child = ["N"]
 session-input = ["i"]
 session-tree = ["ctrl+t"]
@@ -176,10 +175,9 @@ Each row is one setting. `Keybinding` is the field name in `keyMap` in `internal
 | `keys.sessions-tab`      | `SessionsTab`     | `1`                          | Switch to the Agents tab.                                                                                            |
 | `keys.agent-tab`         | `AgentTab`        | `2`                          | Switch to the Review tab.                                                                                            |
 | `keys.pulls-tab`         | `PullsTab`        | `3`                          | Switch to the Pull Request tab.                                                                                      |
-| `keys.session-new`       | `SessionNew`      | `n`                          | Start a session in the selected worktree.                                                                            |
 | `keys.session-child`     | `SessionChild`    | `N`                          | Start a subagent of the selected session.                                                                            |
 | `keys.session-input`     | `SessionInput`    | `i`                          | Focus the agent prompt.                                                                                              |
-| `keys.session-tree`      | `SessionTree`     | `ctrl+t`                     | Choose the next worktree for new sessions.                                                                           |
+| `keys.session-tree`      | `SessionTree`     | `ctrl+t`                     | Choose the parent worktree for worktree creation.                                                                    |
 | `keys.session-worktree`  | `SessionWorktree` | `ctrl+n`                     | Create a worktree and start an agent.                                                                                |
 | `keys.session-review`    | `SessionReview`   | `r`                          | Review the selected session's branch.                                                                                |
 | `keys.session-pane`      | `SessionPane`     | `P`                          | Show or hide the agent beside the review.                                                                            |

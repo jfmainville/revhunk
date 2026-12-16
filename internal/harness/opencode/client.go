@@ -25,13 +25,19 @@ type Client struct {
 }
 
 type session struct {
-	ID        string                     `json:"id"`
-	ParentID  string                     `json:"parentID"`
-	ProjectID string                     `json:"projectID"`
-	Title     string                     `json:"title"`
-	Agent     string                     `json:"agent"`
-	Metadata  map[string]json.RawMessage `json:"metadata"`
-	Location  struct {
+	ID        string                                   `json:"id"`
+	ParentID  string                                   `json:"parentID"`
+	ProjectID string                                   `json:"projectID"`
+	Title     string                                   `json:"title"`
+	Agent     string                                   `json:"agent"`
+	Model     struct{ ProviderID, ID, Variant string } `json:"model"`
+	Cost      *float64                                 `json:"cost"`
+	Tokens    *struct {
+		Input, Output, Reasoning int
+		Cache                    struct{ Read, Write int }
+	} `json:"tokens"`
+	Metadata map[string]json.RawMessage `json:"metadata"`
+	Location struct {
 		Directory string `json:"directory"`
 	} `json:"location"`
 }
@@ -43,7 +49,18 @@ func (s session) value() harness.Session {
 	if err := json.Unmarshal(s.Metadata["revhunk"], &metadata); err != nil {
 		metadata.Ref = ""
 	}
-	return harness.Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, Agent: s.Agent, Directory: s.Location.Directory, Ref: metadata.Ref}
+	item := harness.Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, Agent: s.Agent, Product: "OpenCode", Directory: s.Location.Directory, Ref: metadata.Ref}
+	if s.Model.ProviderID != "" && s.Model.ID != "" {
+		item.Model = s.Model.ProviderID + "/" + s.Model.ID
+		if s.Model.Variant != "" {
+			item.Model += "#" + s.Model.Variant
+		}
+	}
+	if s.Cost != nil && s.Tokens != nil {
+		item.UsageKnown = true
+		item.Usage = harness.Usage{Cost: *s.Cost, Input: s.Tokens.Input, Output: s.Tokens.Output, Reasoning: s.Tokens.Reasoning, CacheRead: s.Tokens.Cache.Read, CacheWrite: s.Tokens.Cache.Write}
+	}
+	return item
 }
 
 func (c Client) request(ctx context.Context, method, path string, body any, result any) error {
@@ -155,6 +172,11 @@ func (c Client) ProjectSessions(ctx context.Context, dir string) ([]harness.Sess
 	return c.listSessions(ctx, query, func(s session) bool { return s.ProjectID == project && validDirectory(s.Location.Directory) })
 }
 
+func (c Client) AllSessions(ctx context.Context) ([]harness.Session, error) {
+	query := url.Values{"archived": {"false"}, "limit": {"100"}}
+	return c.listSessions(ctx, query, func(s session) bool { return validDirectory(s.Location.Directory) })
+}
+
 func (c Client) listSessions(ctx context.Context, initial url.Values, accept func(session) bool) ([]harness.Session, error) {
 	var active struct {
 		Data map[string]json.RawMessage `json:"data"`
@@ -198,6 +220,10 @@ func (c Client) listSessions(ctx context.Context, initial url.Values, accept fun
 }
 
 func (c Client) Create(ctx context.Context, dir, parent, ref, agent string) (harness.Session, error) {
+	return c.CreateWithOptions(ctx, dir, parent, ref, agent, "")
+}
+
+func (c Client) CreateWithOptions(ctx context.Context, dir, parent, ref, agent, model string) (harness.Session, error) {
 	if !validDirectory(dir) {
 		return harness.Session{}, errors.New("worktree directory must be a clean absolute path")
 	}
@@ -205,6 +231,18 @@ func (c Client) Create(ctx context.Context, dir, parent, ref, agent string) (har
 		return harness.Session{}, errors.New("a branch or commit is required for a session")
 	}
 	body := map[string]any{"location": map[string]string{"directory": dir}}
+	if model != "" {
+		ref, variant, _ := strings.Cut(model, "#")
+		provider, id, ok := strings.Cut(ref, "/")
+		if !ok || provider == "" || id == "" {
+			return harness.Session{}, errors.New("invalid model reference")
+		}
+		selection := map[string]string{"providerID": provider, "id": id}
+		if variant != "" {
+			selection["variant"] = variant
+		}
+		body["model"] = selection
+	}
 	if agent != "" {
 		body["agent"] = agent
 	}
@@ -238,6 +276,14 @@ func (c Client) Create(ctx context.Context, dir, parent, ref, agent string) (har
 	return result.Data.value(), nil
 }
 
+func (c Client) Remove(ctx context.Context, dir, id string) error {
+	path, err := c.checkedSession(ctx, dir, id)
+	if err != nil {
+		return err
+	}
+	return c.request(ctx, http.MethodDelete, path, nil, nil)
+}
+
 func (c Client) Agents(ctx context.Context, dir string) ([]harness.Agent, error) {
 	if !validDirectory(dir) {
 		return nil, errors.New("worktree directory must be a clean absolute path")
@@ -260,11 +306,47 @@ func (c Client) Agents(ctx context.Context, dir string) ([]harness.Agent, error)
 	}
 	var agents []harness.Agent
 	for _, agent := range result.Data {
-		if !agent.Hidden && (agent.Mode == "subagent" || agent.Mode == "all") && agent.ID != "" {
+		if !agent.Hidden && (agent.Mode == "primary" || agent.Mode == "all") && agent.ID != "" {
 			agents = append(agents, harness.Agent{ID: agent.ID, Name: agent.Name, Description: agent.Description})
 		}
 	}
 	return agents, nil
+}
+
+func (c Client) Models(ctx context.Context, dir string) ([]harness.Model, error) {
+	if !validDirectory(dir) {
+		return nil, errors.New("worktree directory must be a clean absolute path")
+	}
+	query := url.Values{"location[directory]": {dir}, "types": {"chat"}}
+	var result struct {
+		Location struct {
+			Directory string `json:"directory"`
+		} `json:"location"`
+		Data []struct {
+			ID, Name, ProviderID string
+			Enabled              bool
+			Variants             []struct {
+				ID string `json:"id"`
+			}
+		} `json:"data"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/api/model?"+query.Encode(), nil, &result); err != nil {
+		return nil, err
+	}
+	if result.Location.Directory != dir {
+		return nil, errors.New("OpenCode returned models for another worktree")
+	}
+	models := make([]harness.Model, 0, len(result.Data))
+	for _, model := range result.Data {
+		if model.Enabled && model.ID != "" && model.ProviderID != "" {
+			name := model.Name
+			if name == "" {
+				name = model.ID
+			}
+			models = append(models, harness.Model{ID: model.ID, ProviderID: model.ProviderID, Name: name})
+		}
+	}
+	return models, nil
 }
 
 func (c Client) Bind(ctx context.Context, dir, id, ref string) error {
@@ -316,15 +398,15 @@ func (c Client) Messages(ctx context.Context, dir, id string) ([]harness.Message
 	}
 	var result struct {
 		Data []struct {
-			ID, Type, Text string
-			Content        []struct {
-				Type, Text, Name string
-				State            struct {
-					Status  string                        `json:"status"`
-					Input   json.RawMessage               `json:"input"`
-					Content []struct{ Type, Text string } `json:"content"`
-					Error   json.RawMessage               `json:"error"`
-				} `json:"state"`
+			ID, Type, Text, Agent string
+			Model                 struct{ ProviderID, ID, Variant string }
+			Cost                  float64
+			Tokens                struct {
+				Input, Output, Reasoning float64
+				Cache                    struct{ Read, Write float64 }
+			}
+			Content []struct {
+				Type, Text string
 			} `json:"content"`
 		} `json:"data"`
 	}
@@ -334,31 +416,31 @@ func (c Client) Messages(ctx context.Context, dir, id string) ([]harness.Message
 	messages := make([]harness.Message, 0, len(result.Data))
 	for i := len(result.Data) - 1; i >= 0; i-- {
 		m := result.Data[i]
+		if m.Type != "user" && m.Type != "assistant" {
+			continue
+		}
 		text := m.Text
 		for _, part := range m.Content {
-			switch part.Type {
-			case "text", "reasoning":
+			if part.Type == "text" {
 				text += part.Text
-			case "tool":
-				text += "\n" + part.Name + " · " + part.State.Status + "\n"
-				if len(part.State.Input) > 0 && string(part.State.Input) != "{}" && string(part.State.Input) != "null" {
-					var pretty bytes.Buffer
-					if json.Indent(&pretty, part.State.Input, "", "  ") == nil {
-						text += pretty.String() + "\n"
-					}
-				}
-				for _, content := range part.State.Content {
-					if content.Type == "text" && content.Text != "" {
-						text += content.Text + "\n"
-					}
-				}
-				if len(part.State.Error) > 0 && string(part.State.Error) != "null" {
-					text += string(part.State.Error) + "\n"
-				}
 			}
 		}
 		if text != "" {
-			messages = append(messages, harness.Message{ID: m.ID, Role: m.Type, Text: text})
+			modelRef := ""
+			if m.Model.ProviderID != "" {
+				modelRef = m.Model.ProviderID + "/" + m.Model.ID
+				if m.Model.Variant != "" {
+					modelRef += "#" + m.Model.Variant
+				}
+			}
+			messages = append(messages, harness.Message{
+				ID: m.ID, Role: m.Type, Text: text, Agent: m.Agent, Model: modelRef,
+				Usage: harness.Usage{
+					Model: modelRef, Cost: m.Cost,
+					Input: int(m.Tokens.Input), Output: int(m.Tokens.Output), Reasoning: int(m.Tokens.Reasoning),
+					CacheRead: int(m.Tokens.Cache.Read), CacheWrite: int(m.Tokens.Cache.Write),
+				},
+			})
 		}
 	}
 	return messages, nil

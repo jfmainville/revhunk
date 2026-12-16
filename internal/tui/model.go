@@ -23,6 +23,7 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/jfmainville/revhunk/internal/harness"
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
@@ -330,7 +331,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) statusTick() tea.Cmd {
 	every := statusEvery
-	if icon, _ := m.status(); icon == "sync" {
+	if icon, _ := m.status(); icon == "sync" || m.tab == tabSessions && (m.sessions.sending || slices.ContainsFunc(m.sessions.list, func(s harness.Session) bool { return s.Running })) {
 		every = spinEvery
 	}
 	return tea.Tick(every, func(time.Time) tea.Msg { return statusTickMsg{} })
@@ -355,6 +356,14 @@ func (m Model) status() (string, string) {
 		return "warning", m.warning
 	case m.notice != "":
 		return "info", m.notice
+	}
+	if session, ok := m.selectedSession(); ok && (m.tab == tabSessions || m.tab == tabAgent && m.reviewRef != "" && session.Ref == m.reviewRef && session.Directory == m.reviewSessionDir) {
+		switch {
+		case len(m.sessions.permissions) > 0:
+			return "warning", "agent blocked: permission required"
+		case len(m.sessions.forms) > 0:
+			return "warning", "agent waiting for an answer"
+		}
 	}
 	return "", ""
 }
@@ -390,8 +399,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.relayout()
 		if m.diff != nil {
-			return m.updateNested(msg)
+			updated, cmd := m.updateNested(msg)
+			return updated, cmd
 		}
+		return m, nil
 	case loadedMsg:
 		if msg.generation != 0 && msg.generation != m.baseGeneration {
 			return m, nil
@@ -474,6 +485,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sessionDetailsMsg:
 		m.applySessionDetails(msg)
 		return m, nil
+	case sessionMetricsMsg:
+		m.applySessionMetrics(msg)
+		return m, nil
 	case sessionTickMsg:
 		if uint64(msg) != m.sessions.generation || (m.tab != tabSessions && !(m.tab == tabAgent && m.reviewRef != "")) {
 			return m, nil
@@ -481,6 +495,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.loadSessions(), m.sessionsTick())
 	case sessionAgentsMsg:
 		return m, m.applySubagents(msg)
+	case sessionSkillsMsg:
+		m.applySessionSkills(msg)
+		return m, nil
 	case sessionActionMsg:
 		return m, m.applySessionAction(msg)
 	case worktreeReviewMsg:
@@ -536,6 +553,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case (m.tab == tabSessions || m.sessionPaneVisible()) && m.sessions.typing:
 			m.sessions.input, cmd = m.sessions.input.Update(msg)
+			m.sessions.skillChoice = 0
+			cmd = tea.Batch(cmd, m.loadSessionSkills())
 		case m.modal.open:
 			return m.pasteModal(msg)
 		case m.editing:
@@ -620,7 +639,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.searching:
 			return m.updateSearch(msg)
 		}
-		if (m.tab == tabSessions || m.sessionPaneVisible()) && (m.sessions.typing || len(m.sessions.choices) > 0) {
+		if m.tab == tabSessions && (m.sessions.typing || len(m.sessions.choices) > 0) {
 			return m.updateSessions(msg)
 		}
 		key, d := msg.String(), m.diff
@@ -872,12 +891,14 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.focus == focusSession && m.sessionPaneVisible() && m.prefix == "" && !k.isPrefix(key) && !is(key, k.NextFocus) && !is(key, k.PrevFocus) && !is(key, k.Send) {
-		m.sessions.conversationFocus = true
 		return m.updateSessions(msg)
 	}
 	if m.prefix != "" {
 		seq := m.prefix + " " + key
 		m.prefix = ""
+		if m.tab == tabAgent && seq == "g b" {
+			return m, m.changeLocalBase()
+		}
 		switch {
 		case is(seq, k.Top):
 			m.cursor, m.offset = 0, 0
@@ -905,7 +926,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.listPanes(false)
 		case is(seq, k.ChangeBase) && m.pr.Number > 0:
 			return m, m.changeBase(m.pr)
-		case is(seq, k.ChangeBase):
+		case is(seq, k.ChangeBase) && m.tab == tabAgent:
 			return m, m.changeLocalBase()
 		case is(seq, k.EditPR) && m.pr.Number > 0:
 			return m, m.openModal(modalEdit, m.pr)
