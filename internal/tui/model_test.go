@@ -110,6 +110,7 @@ var sample = fakeSource{
 func newModel(t *testing.T, source review.Source, st *fakeStore) Model {
 	t.Helper()
 	m := New(review.NewService(source, st, nil, "feature"), "", "main")
+	m.tab = tabAgent
 	m = update(t, m, m.Init()())
 	return update(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
 }
@@ -352,6 +353,7 @@ func TestMouseResizesCommitHistoryFromItsTopBorder(t *testing.T) {
 
 func TestRenderIsEmptyBeforeFirstWindowSizeAndUsesAltScreen(t *testing.T) {
 	m := New(review.NewService(sample, &fakeStore{viewed: map[string]string{}}, nil, "feature"), "", "main")
+	m.tab = tabAgent
 	if out := m.render(); out != "" {
 		t.Fatalf("expected empty render before sizing, got %q", out)
 	}
@@ -1237,6 +1239,7 @@ func withComment(t *testing.T, agent review.Agent) Model {
 	t.Helper()
 	st := &fakeStore{viewed: map[string]string{}, comments: []review.Comment{{ID: "c1", Kind: "nit", Path: "a/main.go", Side: review.SideRight, Start: 2, End: 2, Body: "rename"}}}
 	m := New(review.NewService(sample, st, agent, "feature"), "", "main")
+	m.tab = tabAgent
 	m = update(t, m, m.Init()())
 	return update(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
 }
@@ -2594,6 +2597,7 @@ func TestOpenFileWithGF(t *testing.T) {
 	}
 	st := &fakeStore{viewed: map[string]string{}}
 	m := New(review.NewService(sample, st, nil, "feature"), root, "main")
+	m.tab = tabAgent
 	m = update(t, m, m.Init()())
 	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
 

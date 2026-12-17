@@ -101,6 +101,7 @@ func TestSetupWiresBranchAndBase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		model = model.WithReviewTab()
 		updated, _ := model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 		out := ansi.Strip(updated.View().Content)
 		if !strings.Contains(out, want) || !strings.Contains(out, " feature") || strings.Contains(out, "…feature") || strings.Contains(out, filepath.Base(dir)+" ·") {

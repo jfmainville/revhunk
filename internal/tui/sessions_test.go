@@ -169,6 +169,29 @@ func sessionsModel(t *testing.T, client *fakeHarness) Model {
 	return pressRun(t, m, "1")
 }
 
+func TestStartupOpensAgentsAndLoadsSessions(t *testing.T) {
+	f := &fakeHarness{list: []harness.Session{{ID: "one", Agent: "builder", Directory: "/repo", Ref: "refs/heads/feature"}}}
+	m := New(review.NewService(sample, &fakeStore{viewed: map[string]string{}}, nil, "feature"), "/repo", "main")
+	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = m.WithHarness(
+		func(context.Context) (harness.Client, error) { return f, nil },
+		func(context.Context) ([]string, error) { return []string{"/repo"}, nil },
+		func(context.Context, string, string) (string, error) { return "", nil },
+		func(context.Context, string) (string, error) { return "refs/heads/feature", nil },
+		func(context.Context, string, string) (string, error) { return "", nil },
+		func(context.Context, string, string, string) (Model, error) { return Model{}, nil },
+		func(context.Context, string, string, string, bool) ([]review.File, error) { return nil, nil },
+		nil,
+	)
+	if m.tab != tabSessions {
+		t.Fatalf("startup tab = %d, want Agents", m.tab)
+	}
+	m = drainCmd(t, m, m.Init())
+	if m.sessions.selected != "one" || !strings.Contains(screen(m), "builder") {
+		t.Fatalf("startup did not load the Agents table: selected=%q\n%s", m.sessions.selected, screen(m))
+	}
+}
+
 func TestSessionsShowsTableColumns(t *testing.T) {
 	f := &fakeHarness{list: []harness.Session{{ID: "one", Title: "Investigate", Directory: "/repo", Ref: "refs/heads/feature", Running: true}}, changes: []harness.Change{{File: "a.go", Additions: 2, Deletions: 1, Patch: "-old\n+new"}}}
 	m := sessionsModel(t, f)

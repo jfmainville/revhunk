@@ -245,7 +245,11 @@ func setupRef(ctx context.Context, dir, base, ref, owner string) (tui.Model, err
 		return (git.Source{Dir: dir, Base: base, Target: ref, Live: live}).Files(ctx, "")
 	}
 	client := github.Client{Dir: root, Head: strings.TrimPrefix(ref, "refs/heads/")}
-	return tui.New(svc, root, base).WithHost(client, pullRequestReview(client, st)).WithCheckout(checkout).WithDiffBranches(branches).WithRepo(git.Repo(ctx, root)).WithHarness(connect, trees, git.CreateWorktree, git.Reference, git.ResolveReference, open, diff, agent.New), nil
+	model := tui.New(svc, root, base)
+	if ref != "" {
+		model = model.WithReviewTab()
+	}
+	return model.WithHost(client, pullRequestReview(client, st)).WithCheckout(checkout).WithDiffBranches(branches).WithRepo(git.Repo(ctx, root)).WithHarness(connect, trees, git.CreateWorktree, git.Reference, git.ResolveReference, open, diff, agent.New), nil
 }
 
 func pullRequestReview(client github.Client, st review.Store) func(review.PullRequest) *review.Service {

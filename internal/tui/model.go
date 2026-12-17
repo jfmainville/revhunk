@@ -236,7 +236,7 @@ type Model struct {
 func New(svc *review.Service, root, base string) Model {
 	return Model{
 		svc:            svc,
-		tab:            tabAgent,
+		tab:            tabSessions,
 		root:           root,
 		base:           base,
 		sessions:       sessionsState{directory: root, input: newTextarea()},
@@ -253,6 +253,11 @@ func New(svc *review.Service, root, base string) Model {
 		every:          pollEvery,
 		pulls:          pullsState{details: map[string]review.PullRequest{}, markdown: map[string][]string{}},
 	}
+}
+
+func (m Model) WithReviewTab() Model {
+	m.tab = tabAgent
+	return m
 }
 
 func (m Model) WithLeader(leader string) Model {
@@ -418,7 +423,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.comments = msg.comments
 		m.setFiles(msg.diff)
 		files := m.files
-		return m, tea.Batch(m.tick(), func() tea.Msg { return colorMsg(parsed{}.parse(files)) }, m.startPulls())
+		cmd := tea.Batch(m.tick(), func() tea.Msg { return colorMsg(parsed{}.parse(files)) }, m.startPulls())
+		if m.tab == tabSessions && m.sessions.connect != nil {
+			cmd = tea.Batch(cmd, m.showSessions())
+		}
+		return m, cmd
 	case colorMsg:
 		m.takeTokens(parsed(msg))
 		m.rendered = map[int][]string{}
