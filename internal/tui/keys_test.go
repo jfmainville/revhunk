@@ -157,6 +157,7 @@ func TestEveryBindingIsDocumented(t *testing.T) {
 	}
 	hidden := map[string]bool{
 		"ctrl+c": true, "esc,?,q": true, "shift+tab": true, "backspace": true,
+		"N": true, "ctrl+t": true, "ctrl+n": true, "d": true, "ctrl+x": true,
 		"ctrl+w h": true, "ctrl+w j": true, "ctrl+w k": true, "ctrl+w l": true,
 		"j,down": true, "k,up": true, "g g": true, "G": true, "ctrl+d": true, "ctrl+u": true, "pgdown": true, "pgup,b": true,
 		"f,] f": true, "F,[ f": true, "h,}": true, "H,{": true, "n,ctrl+n": true, "N,ctrl+p": true,

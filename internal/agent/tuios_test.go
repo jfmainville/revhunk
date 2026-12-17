@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -33,7 +35,7 @@ func TestTuiosPanesListsKnownAgentsInRepoExceptSelf(t *testing.T) {
 
 	panes, err := Tuios{Dir: "/repo"}.Panes(context.Background())
 
-	want := []review.AgentPane{{ID: "w4", Name: "opencode"}, {ID: "w5", Name: "Claude Code"}}
+	want := []review.AgentPane{{ID: "w4", Name: "opencode", Directory: "/repo/sub", Worktree: "/repo"}, {ID: "w5", Name: "Claude Code", Directory: "/repo", Worktree: "/repo"}}
 	if err != nil || !reflect.DeepEqual(panes, want) {
 		t.Fatalf("Panes = %+v, %v, want %+v", panes, err, want)
 	}
@@ -71,21 +73,21 @@ func TestTuiosPromptReportsQueueErrors(t *testing.T) {
 }
 
 func TestTuiosPromptStartsClaudeWithoutPane(t *testing.T) {
-	log := fakeTuios(t, "")
+	log := fakeTuios(t, `if [ "$1" = start-agent ]; then printf 'w6'; fi`)
 
 	name, err := tuiosPrompt(t, review.AgentPane{})
 
-	if err != nil || name != "a new Claude Code pane" {
+	if err != nil || name != "Claude Code" {
 		t.Fatalf("Prompt = %q, %v", name, err)
 	}
-	if got := calls(t, log); strings.Join(got, "\n") != "start-agent claude --cwd /repo --prompt fix it" {
+	if got := calls(t, log); strings.Contains(strings.Join(got, "\n"), "start-agent claude --cwd /repo --print-id --prompt fix it") == false {
 		t.Fatalf("calls = %q", got)
 	}
 }
 
 func TestTuiosPromptReportsStartErrors(t *testing.T) {
 	fakeTuios(t, "echo not_ready; exit 1")
-	if name, err := tuiosPrompt(t, review.AgentPane{}); name != "a new Claude Code pane" || err == nil || !strings.Contains(err.Error(), "not_ready") {
+	if name, err := tuiosPrompt(t, review.AgentPane{}); name != "Claude Code" || err == nil || !strings.Contains(err.Error(), "not_ready") {
 		t.Fatalf("Prompt = %q, %v", name, err)
 	}
 }
@@ -109,6 +111,60 @@ func TestNewSelectsMultiplexerFromPaneEnvironment(t *testing.T) {
 			t.Setenv("TMUX_PANE", tc.tmux)
 			if got := New("/repo"); got != tc.want {
 				t.Fatalf("New = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTuiosListsWorktreeMetadataAndTargetsSession(t *testing.T) {
+	log := fakeTuios(t, tuiosListing(`{"harness_id":"codex","cwd":"/linked/sub","window_id":"w4","session":"other","name":"worker","state":"working","meta":{"model":"o5"}}`)+`
+if [ "$1" = list-windows ]; then printf '{"windows":[{"window_id":"w4","workspace":1}]}'; fi`)
+	git := `#!/bin/sh
+printf 'worktree /repo\0branch refs/heads/main\0\0worktree /linked\0branch refs/heads/feature\0\0'
+`
+	if err := os.WriteFile(filepath.Join(filepath.Dir(log), "git"), []byte(git), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	panes, err := (Tuios{Dir: "/repo"}).Panes(context.Background())
+	if err != nil || len(panes) != 1 || panes[0].Worktree != "/linked" || panes[0].Branch != "feature" || panes[0].State != "working" || panes[0].Model != "o5" || panes[0].Session != "other" {
+		t.Fatalf("panes = %+v, %v", panes, err)
+	}
+	if _, err := (Tuios{Dir: "/repo"}).Prompt(context.Background(), panes[0], "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Tuios{}).Focus(context.Background(), panes[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Tuios{}).Interrupt(context.Background(), panes[0]); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(calls(t, log), "\n")
+	if !strings.Contains(got, "queue -w w4 -s other hello") || !strings.Contains(got, "focus-window w4 -s other") || !strings.Contains(got, "switch-session other") || !strings.Contains(got, "send-keys -w w4 -s other ctrl+c") {
+		t.Fatalf("calls = %s", got)
+	}
+}
+
+func TestTuiosFocusHandlesZoomAndSession(t *testing.T) {
+	for _, tc := range []struct {
+		name, windows, fail, want string
+		wantErr                   bool
+	}{
+		{"zoomed elsewhere", `[{"window_id":"old","workspace":1,"zoomed":true},{"window_id":"target","workspace":1}]`, "", "list-windows --json -s other\nzoom-window -w old --off -s other\nfocus-window target -s other\nswitch-session other", false},
+		{"target zoomed", `[{"window_id":"target","workspace":1,"zoomed":true}]`, "", "list-windows --json -s other\nfocus-window target -s other\nswitch-session other", false},
+		{"other workspace zoomed", `[{"window_id":"old","workspace":2,"zoomed":true},{"window_id":"target","workspace":1}]`, "", "list-windows --json -s other\nfocus-window target -s other\nswitch-session other", false},
+		{"missing target", `[]`, "", "list-windows --json -s other", true},
+		{"unzoom fails", `[{"window_id":"old","workspace":1,"zoomed":true},{"window_id":"target","workspace":1}]`, `if [ "$1" = zoom-window ]; then exit 1; fi`, "list-windows --json -s other\nzoom-window -w old --off -s other", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TUIOS_SESSION", "current")
+			body := `if [ "$1" = list-windows ]; then printf '%s' '{"windows":` + tc.windows + `}'; fi` + "\n" + tc.fail
+			log := fakeTuios(t, body)
+			err := (Tuios{}).Focus(context.Background(), review.AgentPane{ID: "target", Session: "other"})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v", err)
+			}
+			if got := strings.Join(calls(t, log), "\n"); got != tc.want {
+				t.Fatalf("calls = %q, want %q", got, tc.want)
 			}
 		})
 	}

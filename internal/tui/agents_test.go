@@ -1,133 +1,257 @@
 package tui
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
-var (
-	codexPane  = review.AgentPane{ID: "w1", Name: "Codex"}
-	claudePane = review.AgentPane{ID: "w2", Name: "Claude Code"}
-)
-
-func withAgents(t *testing.T, preferred string, panes ...review.AgentPane) (Model, *fakeAgent, *[]string) {
-	t.Helper()
-	agent, saved := &fakeAgent{panes: panes}, &[]string{}
-	m := withComment(t, agent).WithAgent(preferred, func(name string) error {
-		*saved = append(*saved, name)
-		return nil
-	})
-	return m, agent, saved
-}
-
-func TestSendUsesTheDefaultAgentWithoutAsking(t *testing.T) {
-	m, agent, saved := withAgents(t, "claude code", codexPane, claudePane)
-
-	m = pressRun(t, m, "S")
-
-	if m.modal.open || len(agent.sent) != 1 || agent.sent[0] != claudePane || len(*saved) != 0 {
-		t.Fatalf("sent to %+v, modal %v, saved %q", agent.sent, m.modal.open, *saved)
-	}
-	if !strings.Contains(screen(m), "sent 1 comments to Claude Code") {
-		t.Fatalf("no sent notice:\n%s", screen(m))
+func TestApplyPanes_removesClearedSession(t *testing.T) {
+	m := Model{agentManager: agentManagerState{panes: []review.AgentPane{{ID: "old", Name: "Claude Code"}}}}
+	m.applyPanes(panesMsg{panes: nil})
+	if len(m.agentManager.panes) != 0 {
+		t.Fatalf("cleared session remained active: %+v", m.agentManager.panes)
 	}
 }
 
-func TestSendAsksWhenSeveralAgentsAreOpenAndRemembersThePick(t *testing.T) {
-	m, agent, saved := withAgents(t, "", codexPane, claudePane)
-
-	m = pressRun(t, m, "S")
-	out := screen(m)
-	if !m.modal.open || len(agent.sent) != 0 || !strings.Contains(out, "send 1 comments to") || !strings.Contains(out, "Codex · w1") || !strings.Contains(out, "Claude Code · w2") {
-		t.Fatalf("picker not shown before sending:\n%s", out)
-	}
-
-	m = pressRun(t, m, "down", "enter")
-
-	if m.modal.open || len(agent.sent) != 1 || agent.sent[0] != claudePane || m.agent != "Claude Code" || strings.Join(*saved, ",") != "Claude Code" {
-		t.Fatalf("sent to %+v, default %q, saved %q", agent.sent, m.agent, *saved)
-	}
-	if again := pressRun(t, withCommentAgain(t, m), "S"); again.modal.open || len(agent.sent) != 2 || agent.sent[1] != claudePane {
-		t.Fatal("the picked agent should be used next time without asking")
+func TestApplyPanes_filtersPaneWithoutID(t *testing.T) {
+	m := Model{}
+	m.applyPanes(panesMsg{panes: []review.AgentPane{{Name: "Claude Code"}, {ID: "active", Name: "Codex"}}})
+	if len(m.agentManager.panes) != 1 || m.agentManager.panes[0].ID != "active" {
+		t.Fatalf("active panes = %+v", m.agentManager.panes)
 	}
 }
 
-func withCommentAgain(t *testing.T, m Model) Model {
-	t.Helper()
-	if err := m.svc.EditComment(t.Context(), review.Comment{ID: "c1", Kind: "nit", Body: "rename again"}); err != nil {
-		t.Fatal(err)
-	}
-	comments, err := m.svc.Comments(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.comments = comments
-	return m
+type dashboardAgent struct {
+	fakeAgent
+	focused     review.AgentPane
+	interrupted review.AgentPane
+	started     review.AgentKind
+	dir         string
 }
 
-func TestSendToAnUnavailableDefaultAgentAsksInstead(t *testing.T) {
-	m, agent, _ := withAgents(t, "Gemini", codexPane)
-
-	m = pressRun(t, m, "S")
-
-	if !m.modal.open || len(agent.sent) != 0 || !strings.Contains(screen(m), "the default agent Gemini is not open, pick another") {
-		t.Fatalf("unavailable default not reported, sent to %+v:\n%s", agent.sent, screen(m))
-	}
-	if m = pressRun(t, m, "esc"); m.modal.open || len(agent.sent) != 0 {
-		t.Fatal("cancelling the picker should send nothing")
-	}
-
-	none, agent, _ := withAgents(t, "Gemini")
-	none = pressRun(t, none, "S")
-	if none.modal.open || len(agent.sent) != 0 || !strings.Contains(screen(none), "the default agent Gemini is not open in this session, nothing was sent") {
-		t.Fatalf("unavailable default with no agents should not start one, sent to %+v:\n%s", agent.sent, screen(none))
-	}
+func (a *dashboardAgent) Focus(_ context.Context, pane review.AgentPane) error {
+	a.focused = pane
+	return a.err
 }
 
-func TestSendWithoutDefaultStartsAnAgentWhenNoneIsOpen(t *testing.T) {
-	m, agent, _ := withAgents(t, "")
-
-	m = pressRun(t, m, "S")
-
-	if m.modal.open || len(agent.sent) != 1 || agent.sent[0] != (review.AgentPane{}) || !strings.Contains(screen(m), "sent 1 comments to a new Claude Code pane") {
-		t.Fatalf("sent to %+v:\n%s", agent.sent, screen(m))
-	}
+func (a *dashboardAgent) Interrupt(_ context.Context, pane review.AgentPane) error {
+	a.interrupted = pane
+	return a.err
 }
 
-func TestAgentKeyChangesTheDefaultWithoutSending(t *testing.T) {
-	m, agent, saved := withAgents(t, "Codex", codexPane, claudePane)
+func (a *dashboardAgent) Start(_ context.Context, kind review.AgentKind, dir, _ string) (review.AgentPane, error) {
+	a.started, a.dir = kind, dir
+	return review.AgentPane{ID: "new", Name: kind.Name}, a.err
+}
 
-	m = pressRun(t, m, "g", "a")
-	out := screen(m)
-	if !m.modal.open || m.modal.cursor != 0 || !strings.Contains(out, "default agent for comments") || !strings.Contains(out, iconCheck+" Codex") {
-		t.Fatalf("picker should open on the current default:\n%s", out)
-	}
-	m = pressRun(t, m, "ctrl+n", "up", "j", "enter")
-
-	if len(agent.sent) != 0 || m.agent != "Claude Code" || strings.Join(*saved, ",") != "Claude Code" || !strings.Contains(screen(m), "Claude Code is now the default agent for comments") {
-		t.Fatalf("sent to %+v, default %q, saved %q:\n%s", agent.sent, m.agent, *saved, screen(m))
-	}
-
-	single, agent, _ := withAgents(t, "", codexPane)
-	if single = pressRun(t, single, "g", "a"); !single.modal.open || len(agent.sent) != 0 {
-		t.Fatal("changing the default should open the picker even with one agent")
-	}
-	empty, _, _ := withAgents(t, "")
-	if empty = pressRun(t, empty, "g", "a"); empty.modal.open || !strings.Contains(screen(empty), "no agent is open in this session") {
-		t.Fatalf("no agents not explained:\n%s", screen(empty))
+func TestAgentStatusBadges(t *testing.T) {
+	for _, tc := range []struct {
+		state, label string
+		style        lipgloss.Style
+	}{
+		{"working", "working", lipgloss.NewStyle().Background(colorPrimary).Foreground(colorOnPrimary)},
+		{"idle", "idle", lipgloss.NewStyle().Background(colorAdd).Foreground(colorOnPrimary)},
+		{"done", "done", lipgloss.NewStyle().Background(colorAdd).Foreground(colorOnPrimary)},
+		{"needs_input", "needs input", lipgloss.NewStyle().Background(colorError).Foreground(colorOnPrimary)},
+		{"blocked", "blocked", lipgloss.NewStyle().Background(colorError).Foreground(colorOnPrimary)},
+		{"errored", "errored", lipgloss.NewStyle().Background(colorDel).Foreground(colorOnPrimary)},
+		{"", "unknown", lipgloss.NewStyle().Background(colorDim).Foreground(colorOnPrimary)},
+		{"custom", "custom", lipgloss.NewStyle().Background(colorDim).Foreground(colorOnPrimary)},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			if got, want := agentStatus(tc.state), tc.style.Render(" "+tc.label+" "); got != want {
+				t.Fatalf("badge = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
-func TestPickingAnAgentReportsSaveErrors(t *testing.T) {
-	m, _, _ := withAgents(t, "", codexPane, claudePane)
-	m = m.WithAgent("", func(string) error { return errors.New("read-only file system") })
+func TestAgentColumnsAlignAndFit(t *testing.T) {
+	for _, width := range []int{120, 100, 80, 48, 25} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m := Model{width: width, height: 30, agentManager: agentManagerState{panes: []review.AgentPane{
+				{ID: "id-1", Name: "Codex", Title: "restore agent dashboard controls", State: "working", Worktree: "/repo/tree-one", Branch: "feature/agent-dashboard", Model: "model-a"},
+				{ID: "id-2", Name: "Claude Code", Title: "second task", State: "needs_input", Worktree: "/repo/second", Branch: "beta", Model: "model-b"},
+			}}}
+			lines := m.agentLines()
+			if len(lines) < 6 {
+				t.Fatalf("lines = %q", lines)
+			}
+			header, first, second := ansi.Strip(lines[0]), ansi.Strip(lines[2]), ansi.Strip(lines[5])
+			position := func(line, text string) int {
+				i := strings.Index(line, text)
+				if i < 0 {
+					t.Fatalf("%q not in %q", text, line)
+				}
+				return lipgloss.Width(line[:i])
+			}
+			if position(header, "status") >= position(header, "agent") {
+				t.Fatalf("status must be the first column: %q", header)
+			}
+			if got, want := position(first, "Codex"), position(header, "agent"); got != want {
+				t.Fatalf("agent at %d, header at %d", got, want)
+			}
+			if got, want := position(first, "working")-1, position(header, "status"); got != want {
+				t.Fatalf("status at %d, header at %d", got, want)
+			}
+			if got, want := position(second, "needs input")-1, position(header, "status"); got != want {
+				t.Fatalf("second status at %d, header at %d", got, want)
+			}
+			for _, line := range lines {
+				if lipgloss.Width(line) > width-2 {
+					t.Fatalf("line exceeds pane at width %d: %q", width, ansi.Strip(line))
+				}
+			}
+			if width >= 100 && !strings.Contains(first, "feature/agent-dashboard") {
+				t.Fatalf("branch was truncated at width %d: %s", width, first)
+			}
+			if width == 120 {
+				for _, pair := range [][2]string{{"restore agent dashboard controls", "description"}, {"tree-one", "worktree"}, {"feature/agent-dashboard", "branch"}, {"model-a", "model / pane"}} {
+					if got, want := position(first, pair[0]), position(header, pair[1]); got != want {
+						t.Errorf("%s at %d, header at %d", pair[0], got, want)
+					}
+				}
+			}
+		})
+	}
+}
 
-	m = pressRun(t, m, "g", "a", "enter")
+func TestAgentDashboardUpdatesStatusBadge(t *testing.T) {
+	m := Model{width: 80, height: 30, tab: tabSessions}
+	m.applyAgentList(agentListMsg{panes: []review.AgentPane{{ID: "p1", Name: "Codex", State: "working"}}})
+	if line := m.agentLines()[2]; !strings.Contains(line, agentStatus("working")) {
+		t.Fatalf("working badge missing from %q", line)
+	}
+	m.applyAgentList(agentListMsg{panes: []review.AgentPane{{ID: "p1", Name: "Codex", State: "needs_input"}}})
+	if line := m.agentLines()[2]; !strings.Contains(line, agentStatus("needs_input")) || strings.Contains(ansi.Strip(line), "working") {
+		t.Fatalf("updated badge missing from %q", line)
+	}
+}
 
-	if m.agent != "Codex" || !strings.Contains(screen(m), "save Codex as the default agent: read-only file system") {
-		t.Fatalf("save error not shown:\n%s", screen(m))
+func TestAgentDashboardSelectsPromptsAndFocuses(t *testing.T) {
+	a := &dashboardAgent{}
+	m := New(review.NewService(sample, &fakeStore{}, a, "feature"), "/repo", "main").WithAgentsTab()
+	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = update(t, m, agentListMsg{panes: []review.AgentPane{{ID: "one", Name: "Claude Code", State: "working", Directory: "/repo"}, {ID: "two", Name: "Codex", State: "idle", Directory: "/repo/sub", Model: "o5"}}})
+	if out := screen(m); !strings.Contains(out, "working") || !strings.Contains(out, "Codex") || !strings.Contains(out, "o5") || !strings.Contains(out, "Agents") {
+		t.Fatalf("dashboard missing rows: %s", out)
+	}
+	m, _ = press(t, m, "j")
+	m, cmd := press(t, m, "enter")
+	m = run(t, m, cmd)
+	if a.focused.ID != "two" {
+		t.Fatalf("focused %+v", a.focused)
+	}
+	m, cmd = press(t, m, "ctrl+x")
+	m = run(t, m, cmd)
+	if a.interrupted.ID != "two" {
+		t.Fatalf("interrupted %+v", a.interrupted)
+	}
+	m, _ = press(t, m, "p")
+	if !m.modal.open || !strings.Contains(screen(m), "prompt · Codex") {
+		t.Fatal("prompt editor not shown")
+	}
+	m = typeText(t, m, "hello agent")
+	m, cmd = press(t, m, "ctrl+s")
+	m = run(t, m, cmd)
+	if len(a.prompts) != 1 || a.prompts[0] != "hello agent" || a.sent[0].ID != "two" || !strings.Contains(m.notice, "Codex") {
+		t.Fatalf("prompt = %q, sent = %+v, notice = %s", a.prompts, a.sent, m.notice)
+	}
+}
+
+func TestAgentDashboardPreservesSelectionAndFailedPrompt(t *testing.T) {
+	a := &dashboardAgent{fakeAgent: fakeAgent{err: errors.New("blocked")}}
+	m := New(review.NewService(sample, &fakeStore{}, a, "feature"), "/repo", "main").WithAgentsTab()
+	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = update(t, m, agentListMsg{panes: []review.AgentPane{{ID: "one"}, {ID: "two", Name: "Codex"}}})
+	m, _ = press(t, m, "j")
+	m = update(t, m, agentListMsg{panes: []review.AgentPane{{ID: "two", Name: "Codex"}, {ID: "one"}}})
+	if m.agentManager.selected != 0 {
+		t.Fatal("selection moved to another agent")
+	}
+	m, _ = press(t, m, "p")
+	m = typeText(t, m, "try again")
+	m, cmd := press(t, m, "ctrl+s")
+	m = run(t, m, cmd)
+	if !m.modal.open || m.modal.area.Value() != "try again" || !strings.Contains(m.modal.warning, "blocked") {
+		t.Fatalf("failed prompt lost: %+v", m.modal)
+	}
+}
+
+func TestAgentDashboardStartsAndReviewsSelectedWorktree(t *testing.T) {
+	a := &dashboardAgent{}
+	m := New(review.NewService(sample, &fakeStore{}, a, "feature"), "/repo", "main").WithAgentsTab()
+	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.agentManager.panes = []review.AgentPane{{ID: "p", Directory: "/other/tree"}}
+	m.agentManager.available = []review.AgentKind{{ID: "codex", Name: "Codex"}}
+	m, _ = press(t, m, "N")
+	m, cmd := press(t, m, "ctrl+s")
+	m = run(t, m, cmd)
+	if a.started.ID != "codex" || a.dir != "/other/tree" {
+		t.Fatalf("start = %+v at %s", a.started, a.dir)
+	}
+	var reviewed string
+	m.agentManager.openReview = func(_ context.Context, dir, base string) (Model, error) {
+		reviewed = dir + ":" + base
+		return New(review.NewService(sample, &fakeStore{}, a, "feature"), dir, base), nil
+	}
+	m, cmd = press(t, m, "r")
+	m = run(t, m, cmd)
+	if reviewed != "/other/tree:main" || m.tab != tabAgent || m.root != "/other/tree" {
+		t.Fatalf("review %s tab %d root %s", reviewed, m.tab, m.root)
+	}
+}
+
+func TestAgentPickerOnlyTargetsReviewedWorktree(t *testing.T) {
+	a := &dashboardAgent{fakeAgent: fakeAgent{panes: []review.AgentPane{
+		{ID: "current", Directory: "/repo/sub", Worktree: "/repo"},
+		{ID: "nested", Directory: "/repo/nested", Worktree: "/repo/nested"},
+		{ID: "linked", Directory: "/linked", Worktree: "/linked"},
+	}}}
+	m := New(review.NewService(sample, &fakeStore{}, a, "feature"), "/repo", "main")
+	msg := m.listPanes(false)().(panesMsg)
+	if len(msg.panes) != 1 || msg.panes[0].ID != "current" {
+		t.Fatalf("review targets = %+v", msg.panes)
+	}
+}
+
+func TestSelectedReviewAgentDoesNotFallBackToAnotherPane(t *testing.T) {
+	a := &dashboardAgent{fakeAgent: fakeAgent{panes: []review.AgentPane{{ID: "selected", Session: "one", Worktree: "/repo"}, {ID: "other", Session: "two", Worktree: "/repo"}}}}
+	m := New(review.NewService(sample, &fakeStore{}, a, "feature"), "/repo", "main")
+	m.reviewPane = review.AgentPane{ID: "selected", Session: "one", Name: "Codex"}
+	msg := m.listPanes(true)().(panesMsg)
+	if msg.err != nil || len(msg.panes) != 1 || msg.panes[0].ID != "selected" {
+		t.Fatalf("targets = %+v, %v", msg.panes, msg.err)
+	}
+	a.panes = a.panes[1:]
+	msg = m.listPanes(true)().(panesMsg)
+	if msg.err == nil || !strings.Contains(msg.err.Error(), "nothing was sent") {
+		t.Fatalf("missing agent error = %v", msg.err)
+	}
+}
+
+func TestAgentsTabOpensAndRefreshes(t *testing.T) {
+	m, _ := loaded(t)
+	m, cmd := press(t, m, "1")
+	if m.tab != tabSessions || !m.agentManager.loading || cmd == nil {
+		t.Fatalf("tab %d, loading %v", m.tab, m.agentManager.loading)
+	}
+}
+
+func TestAgentDashboardIgnoresOldRefreshAndKeepsRowsOnError(t *testing.T) {
+	m := Model{tab: tabSessions, agentManager: agentManagerState{generation: 2, panes: []review.AgentPane{{ID: "old"}}}}
+	m.applyAgentList(agentListMsg{generation: 1, panes: []review.AgentPane{{ID: "stale"}}})
+	m.applyAgentList(agentListMsg{generation: 2, err: errors.New("offline")})
+	if len(m.agentManager.panes) != 1 || m.agentManager.panes[0].ID != "old" || m.err == nil {
+		t.Fatalf("state = %+v, %v", m.agentManager, m.err)
 	}
 }

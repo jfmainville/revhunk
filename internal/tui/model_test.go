@@ -1227,6 +1227,14 @@ func (a *fakeAgent) Panes(context.Context) ([]review.AgentPane, error) {
 	return a.panes, a.listErr
 }
 
+func (a *fakeAgent) Available(context.Context) ([]review.AgentKind, error) {
+	return nil, nil
+}
+
+func (a *fakeAgent) Start(context.Context, review.AgentKind, string, string) (review.AgentPane, error) {
+	return review.AgentPane{}, nil
+}
+
 func (a *fakeAgent) Prompt(_ context.Context, pane review.AgentPane, text string) (string, error) {
 	a.sent, a.prompts = append(a.sent, pane), append(a.prompts, text)
 	if pane.Name == "" {

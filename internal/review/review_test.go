@@ -464,6 +464,14 @@ func (a *fakeAgent) Panes(context.Context) ([]review.AgentPane, error) {
 	return a.panes, a.listErr
 }
 
+func (a *fakeAgent) Available(context.Context) ([]review.AgentKind, error) {
+	return nil, nil
+}
+
+func (a *fakeAgent) Start(context.Context, review.AgentKind, string, string) (review.AgentPane, error) {
+	return review.AgentPane{}, nil
+}
+
 func (a *fakeAgent) Prompt(_ context.Context, pane review.AgentPane, text string) (string, error) {
 	a.pane, a.text = pane, text
 	if a.during != nil {
@@ -490,6 +498,25 @@ func promptService(t *testing.T, agent review.Agent) *review.Service {
 		}
 	}
 	return svc
+}
+
+func TestPromptAgentTargetsPaneAndHandlesMissingAgent(t *testing.T) {
+	a := &fakeAgent{}
+	svc := promptService(t, a)
+	pane := review.AgentPane{ID: "p1"}
+	name, err := svc.PromptAgent(context.Background(), pane, "hello")
+	if err != nil || name != "opencode" || a.pane.ID != "p1" || a.text != "hello" {
+		t.Fatalf("prompt = %s, %+v, %q, %v", name, a.pane, a.text, err)
+	}
+	if _, err := promptService(t, nil).PromptAgent(context.Background(), pane, "hello"); err == nil {
+		t.Fatal("missing agent accepted")
+	}
+	if err := svc.FocusAgent(context.Background(), pane); err == nil {
+		t.Fatal("unsupported focus accepted")
+	}
+	if err := svc.InterruptAgent(context.Background(), pane); err == nil {
+		t.Fatal("unsupported interrupt accepted")
+	}
 }
 
 func TestPromptListsEveryCommentWithItsCode(t *testing.T) {

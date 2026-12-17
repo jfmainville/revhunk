@@ -17,8 +17,6 @@ import (
 
 	"github.com/jfmainville/revhunk/internal/agent"
 	"github.com/jfmainville/revhunk/internal/config"
-	"github.com/jfmainville/revhunk/internal/harness"
-	"github.com/jfmainville/revhunk/internal/harness/opencode"
 	"github.com/jfmainville/revhunk/internal/provider/git"
 	"github.com/jfmainville/revhunk/internal/provider/github"
 	"github.com/jfmainville/revhunk/internal/review"
@@ -217,39 +215,12 @@ func setupRef(ctx context.Context, dir, base, ref, owner string) (tui.Model, err
 	}
 	checkout := func(ctx context.Context, pr review.PullRequest) error { return git.CheckoutPullRequest(ctx, root, pr) }
 	branches := func(ctx context.Context) ([]string, error) { return git.DiffBranches(ctx, root) }
-	trees := func(ctx context.Context) ([]string, error) {
-		worktrees, err := git.Worktrees(ctx, root)
-		if err != nil {
-			return nil, err
-		}
-		var paths []string
-		for _, tree := range worktrees {
-			if !tree.Bare && !tree.Prunable {
-				paths = append(paths, tree.Directory)
-			}
-		}
-		return paths, nil
-	}
-	open := func(ctx context.Context, dir, owner, ref string) (tui.Model, error) {
-		paths, err := trees(ctx)
-		if err != nil {
-			return tui.Model{}, err
-		}
-		if !slices.Contains(paths, dir) {
-			return tui.Model{}, errors.New("the selected worktree is no longer available")
-		}
-		return setupRef(ctx, dir, base, ref, owner)
-	}
-	connect := func(ctx context.Context) (harness.Client, error) { return opencode.Connect(ctx) }
-	diff := func(ctx context.Context, dir, base, ref string, live bool) ([]review.File, error) {
-		return (git.Source{Dir: dir, Base: base, Target: ref, Live: live}).Files(ctx, "")
-	}
 	client := github.Client{Dir: root, Head: strings.TrimPrefix(ref, "refs/heads/")}
-	model := tui.New(svc, root, base)
+	model := tui.New(svc, root, base).WithAgentsTab()
 	if ref != "" {
 		model = model.WithReviewTab()
 	}
-	return model.WithHost(client, pullRequestReview(client, st)).WithCheckout(checkout).WithDiffBranches(branches).WithRepo(git.Repo(ctx, root)).WithHarness(connect, trees, git.CreateWorktree, git.Reference, git.ResolveReference, open, diff, agent.New), nil
+	return model.WithHost(client, pullRequestReview(client, st)).WithCheckout(checkout).WithDiffBranches(branches).WithRepo(git.Repo(ctx, root)).WithAgentManager(agent.New).WithAgentReview(setup), nil
 }
 
 func pullRequestReview(client github.Client, st review.Store) func(review.PullRequest) *review.Service {

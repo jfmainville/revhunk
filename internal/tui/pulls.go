@@ -19,7 +19,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/jfmainville/revhunk/internal/harness"
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
@@ -112,10 +111,10 @@ const (
 	modalClose
 	modalCreate
 	modalAgents
+	modalAgentPrompt
+	modalStartAgent
 	modalTarget
 	modalLocalBase
-	modalSessionQuestion
-	modalSessionPrompt
 )
 
 type modalState struct {
@@ -126,7 +125,6 @@ type modalState struct {
 	pr          review.PullRequest
 	thread      review.Thread
 	note        review.Note
-	session     harness.Session
 	labels      []string
 	fields      []textinput.Model
 	area        textarea.Model
@@ -748,6 +746,8 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 	d := modalState{open: true, kind: kind, pr: pr}
 	d.shared, d.headlineVim.shared = m.register, m.register
 	switch kind {
+	case modalAgentPrompt:
+		d.title, d.hasArea = "prompt agent", true
 	case modalEdit:
 		d.title, d.hasArea, d.titled = fmt.Sprintf("edit #%d", pr.Number), true, true
 	case modalTarget:
@@ -763,8 +763,6 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 		}
 		d.labels, d.fields = []string{"search"}, []textinput.Model{newField("", w-12)}
 		d.options, d.loading = slices.Clone(d.picked), true
-	case modalSessionPrompt:
-		d.title, d.hasArea = "send a prompt to the agent", true
 	case modalComment:
 		d.title, d.hasArea = fmt.Sprintf("comment on #%d", pr.Number), true
 	case modalURL:
@@ -1301,7 +1299,7 @@ func (d *modalState) field() int {
 }
 
 func (d *modalState) dropdown() bool {
-	return (d.hasArea || d.kind == modalTarget || d.kind == modalLocalBase) && d.kind != modalSessionQuestion && len(d.drops) > 0
+	return (d.hasArea || d.kind == modalTarget || d.kind == modalLocalBase || d.kind == modalStartAgent) && len(d.drops) > 0
 }
 
 func (d *modalState) setFocus(i int) tea.Cmd {
@@ -1504,33 +1502,32 @@ func (m Model) saveModal() (tea.Model, tea.Cmd) {
 	var notice string
 	var action func(context.Context) error
 	switch d.kind {
-	case modalSessionPrompt:
-		if m.sessions.sending {
-			m.warning = "wait for the current agent request"
+	case modalStartAgent:
+		if len(d.drops) == 0 || d.drops[0].choice >= len(m.agentManager.available) {
+			m.warning = "select an agent"
 			return m, nil
+		}
+		kind, svc, dir := m.agentManager.available[d.drops[0].choice], m.svc, m.root
+		if len(m.agentManager.panes) > 0 && m.agentManager.panes[m.agentManager.selected].Directory != "" {
+			dir = m.agentManager.panes[m.agentManager.selected].Directory
 		}
 		m.modal = modalState{}
-		return m, m.sendSessionPrompt(d.session, body)
-	case modalSessionQuestion:
-		answer, err := formAnswer(m.sessions.forms[0], strings.TrimSpace(d.area.Value()))
-		if err != nil {
-			m.warning = err.Error()
-			return m, nil
+		m.notice = "starting agent…"
+		return m, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			pane, err := svc.StartAgent(ctx, kind, dir, "")
+			return agentStartedMsg{pane: pane, err: err}
 		}
-		form := m.sessions.forms[0]
-		session, selected := m.selectedSession()
-		client, generation := m.sessions.client, m.sessions.generation
-		if !selected || client == nil {
-			m.warning = "select a session before answering"
-			return m, nil
-		}
+	case modalAgentPrompt:
+		pane, svc := d.panes[0], m.svc
 		m.modal = modalState{}
-		m.sessions.sending = true
+		m.notice = "sending prompt…"
 		return m, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			err := client.ReplyForm(ctx, session.Directory, session.ID, form.ID, answer)
-			return sessionActionMsg{generation: generation, id: session.ID, notice: "question answered", err: err}
+			name, err := svc.PromptAgent(ctx, pane, body)
+			return agentPromptMsg{pane: pane, text: body, name: name, err: err}
 		}
 	case modalCreate:
 		title, description := strings.TrimSpace(d.headline.Value()), body

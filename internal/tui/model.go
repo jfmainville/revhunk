@@ -23,7 +23,6 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/jfmainville/revhunk/internal/harness"
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
@@ -167,6 +166,7 @@ type Model struct {
 	root             string
 	base             string
 	reviewRef        string
+	reviewPane       review.AgentPane
 	reviewSessionDir string
 	reviewSessions   bool
 	commits          []review.Commit
@@ -216,7 +216,7 @@ type Model struct {
 	resizeAxis       resizeAxis
 	resizeOffset     int
 	tab              int
-	sessions         sessionsState
+	agentManager     agentManagerState
 	host             review.Host
 	openReview       func(review.PullRequest) *review.Service
 	checkout         func(context.Context, review.PullRequest) error
@@ -233,13 +233,23 @@ type Model struct {
 	blurred          bool
 }
 
+func (m Model) reviewWidth() int {
+	return m.width
+}
+
+func (m *Model) showReview() tea.Cmd {
+	m.tab = tabAgent
+	m.rendered = map[int][]string{}
+	m.relayout()
+	return nil
+}
+
 func New(svc *review.Service, root, base string) Model {
 	return Model{
 		svc:            svc,
-		tab:            tabSessions,
+		tab:            tabAgent,
 		root:           root,
 		base:           base,
-		sessions:       sessionsState{directory: root, input: newTextarea()},
 		viewed:         map[string]bool{},
 		collapsed:      map[string]bool{},
 		rendered:       map[int][]string{},
@@ -253,6 +263,11 @@ func New(svc *review.Service, root, base string) Model {
 		every:          pollEvery,
 		pulls:          pullsState{details: map[string]review.PullRequest{}, markdown: map[string][]string{}},
 	}
+}
+
+func (m Model) WithAgentsTab() Model {
+	m.tab = tabSessions
+	return m
 }
 
 func (m Model) WithReviewTab() Model {
@@ -336,7 +351,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) statusTick() tea.Cmd {
 	every := statusEvery
-	if icon, _ := m.status(); icon == "sync" || m.tab == tabSessions && (m.sessions.sending || slices.ContainsFunc(m.sessions.list, func(s harness.Session) bool { return s.Running })) {
+	if icon, _ := m.status(); icon == "sync" {
 		every = spinEvery
 	}
 	return tea.Tick(every, func(time.Time) tea.Msg { return statusTickMsg{} })
@@ -362,14 +377,6 @@ func (m Model) status() (string, string) {
 	case m.notice != "":
 		return "info", m.notice
 	}
-	if session, ok := m.selectedSession(); ok && (m.tab == tabSessions || m.tab == tabAgent && m.reviewRef != "" && session.Ref == m.reviewRef && session.Directory == m.reviewSessionDir) {
-		switch {
-		case len(m.sessions.permissions) > 0:
-			return "warning", "agent blocked: permission required"
-		case len(m.sessions.forms) > 0:
-			return "warning", "agent waiting for an answer"
-		}
-	}
 	return "", ""
 }
 
@@ -391,12 +398,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		if m.sessions.connect != nil {
-			m.resizeSessionInput()
-		}
-		if m.focus == focusSession && !m.sessionPaneVisible() {
+		if m.focus == focusSession {
 			m.focus = focusDiff
-			m.leaveSessionInput()
 		}
 		m.rendered = map[int][]string{}
 		if m.editing {
@@ -424,8 +427,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.setFiles(msg.diff)
 		files := m.files
 		cmd := tea.Batch(m.tick(), func() tea.Msg { return colorMsg(parsed{}.parse(files)) }, m.startPulls())
-		if m.tab == tabSessions && m.sessions.connect != nil {
-			cmd = tea.Batch(cmd, m.showSessions())
+		if m.tab == tabSessions {
+			cmd = tea.Batch(cmd, m.showAgents())
 		}
 		return m, cmd
 	case colorMsg:
@@ -489,35 +492,60 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case diffBranchesMsg:
 		m.applyDiffBranches(msg)
 		return m, nil
-	case sessionsLoadedMsg:
-		return m, m.applySessions(msg)
-	case sessionDetailsMsg:
-		m.applySessionDetails(msg)
-		return m, nil
-	case sessionMetricsMsg:
-		m.applySessionMetrics(msg)
-		return m, nil
-	case sessionContextsMsg:
-		m.applySessionContexts(msg)
-		return m, nil
-	case sessionTickMsg:
-		if uint64(msg) != m.sessions.generation || (m.tab != tabSessions && !(m.tab == tabAgent && m.reviewRef != "")) {
-			return m, nil
-		}
-		return m, tea.Batch(m.loadSessions(), m.sessionsTick())
-	case sessionAgentsMsg:
-		return m, m.applySubagents(msg)
-	case sessionSkillsMsg:
-		m.applySessionSkills(msg)
-		return m, nil
-	case sessionActionMsg:
-		return m, m.applySessionAction(msg)
-	case worktreeReviewMsg:
-		return m.applyWorktreeReview(msg)
-	case reviewConnectMsg:
-		return m, m.applyReviewConnect(msg)
 	case panesMsg:
 		return m, m.applyPanes(msg)
+	case agentKindsMsg:
+		m.applyAgentKinds(msg)
+		return m, nil
+	case agentListMsg:
+		m.applyAgentList(msg)
+		return m, nil
+	case agentPromptMsg:
+		m.err, m.notice = msg.err, ""
+		if msg.err == nil {
+			m.notice = "sent prompt to " + msg.name
+			return m, nil
+		}
+		if !m.modal.open && m.tab == tabSessions {
+			cmd := m.openModal(modalAgentPrompt, review.PullRequest{})
+			m.modal.panes = []review.AgentPane{msg.pane}
+			m.modal.title = "prompt · " + msg.pane.Name
+			m.modal.area.SetValue(msg.text)
+			m.modal.warning = msg.err.Error()
+			return m, cmd
+		}
+		return m, nil
+	case agentStartedMsg:
+		m.err, m.notice = msg.err, ""
+		if msg.err == nil {
+			m.notice = "started " + msg.pane.Name
+			if m.tab == tabSessions {
+				return m, m.refreshAgents()
+			}
+		}
+		return m, nil
+	case agentReviewMsg:
+		if m.tab != tabSessions || msg.generation != m.agentManager.generation || len(m.agentManager.panes) == 0 || (m.agentManager.panes[m.agentManager.selected].ID != msg.pane.ID || m.agentManager.panes[m.agentManager.selected].Session != msg.pane.Session) {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.err = msg.err
+			return m, nil
+		}
+		next := msg.model
+		next.keys, next.register = m.keys, m.register
+		next.agent, next.saveAgent = m.agent, m.saveAgent
+		next.width, next.height = m.width, m.height
+		next.agentManager = m.agentManager
+		next.reviewPane = msg.pane
+		next.tab = tabAgent
+		next.relayout()
+		return next, next.Init()
+	case agentTickMsg:
+		if m.tab == tabSessions && uint64(msg) == m.agentManager.generation {
+			return m, tea.Batch(m.refreshAgents(), m.agentTick())
+		}
+		return m, nil
 	case pullsMsg:
 		return m, m.applyPulls(msg)
 	case detailMsg:
@@ -563,10 +591,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		var cmd tea.Cmd
 		switch {
-		case (m.tab == tabSessions || m.sessionPaneVisible()) && m.sessions.typing:
-			m.sessions.input, cmd = m.sessions.input.Update(msg)
-			m.sessions.skillChoice = 0
-			cmd = tea.Batch(cmd, m.loadSessionSkills())
 		case m.modal.open:
 			return m.pasteModal(msg)
 		case m.editing:
@@ -584,14 +608,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.SetClipboard(msg.clipboard)
 		}
 	case tea.MouseClickMsg, tea.MouseWheelMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
-		if c, ok := msg.(tea.MouseClickMsg); ok && c.Button == tea.MouseLeft && c.Y == 0 && m.pr.Number == 0 && !m.help && !m.modal.open && !m.editing && len(m.sessions.choices) == 0 {
+		if c, ok := msg.(tea.MouseClickMsg); ok && c.Button == tea.MouseLeft && c.Y == 0 && m.pr.Number == 0 && !m.help && !m.modal.open && !m.editing {
 			switch tabAt(c.X, tabNames, 1) {
 			case tabSessions:
-				return m, m.showSessions()
+				return m, m.showAgents()
 			case tabAgent:
 				return m, m.showReview()
 			case tabPulls:
-				m.leaveSessionInput()
 				return m, m.showPulls()
 			}
 		}
@@ -599,22 +622,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.pullsMouse(msg)
 		}
 		if m.tab == tabSessions {
-			return m.sessionsMouse(msg)
-		}
-		if m.sessionPaneVisible() && !m.modal.open && !m.editing && !m.help {
-			switch event := msg.(type) {
-			case tea.MouseClickMsg:
-				if event.X >= m.reviewWidth() {
-					return m.reviewSessionMouse(msg)
-				}
-				if m.sessions.typing {
-					m.leaveSessionInput()
-				}
-			case tea.MouseWheelMsg:
-				if event.X >= m.reviewWidth() {
-					return m.reviewSessionMouse(msg)
-				}
-			}
+			return m.agentsMouse(msg)
 		}
 	}
 	switch msg := msg.(type) {
@@ -651,14 +659,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.searching:
 			return m.updateSearch(msg)
 		}
-		if m.tab == tabSessions && (m.sessions.typing || len(m.sessions.choices) > 0) {
-			return m.updateSessions(msg)
-		}
 		key, d := msg.String(), m.diff
 		if m.pr.Number == 0 && !m.help && m.prefix == "" && (d == nil || m.tab != tabPulls || (!d.typing() && !d.help && d.prefix == "")) {
 			switch {
 			case is(key, m.keys.SessionsTab):
-				return m, m.showSessions()
+				return m, m.showAgents()
 			case is(key, m.keys.AgentTab):
 				return m, m.showReview()
 			case is(key, m.keys.PullsTab):
@@ -668,8 +673,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.tab == tabPulls && m.pr.Number == 0 {
 			return m.updatePullsKey(msg)
 		}
-		if m.tab == tabSessions && !m.help {
-			return m.updateSessions(msg)
+		if m.tab == tabSessions {
+			return m.updateAgentList(msg)
 		}
 		return m.updateKey(msg)
 	}
@@ -883,27 +888,6 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.selectCommit(1)
 		}
 		return m, nil
-	}
-	if m.tab == tabAgent && m.pr.Number == 0 && is(key, k.SessionPane) {
-		if m.reviewRef == "" {
-			m.warning = "open a session's review from the Agents tab first"
-			return m, nil
-		}
-		m.reviewSessions = !m.reviewSessions
-		if !m.sessionPaneVisible() && m.focus == focusSession {
-			m.focus = focusDiff
-			m.leaveSessionInput()
-		}
-		m.resizeSessionInput()
-		m.rendered = map[int][]string{}
-		m.relayout()
-		if m.reviewSessions && m.width < 100 {
-			m.warning = "the agent pane needs a terminal at least 100 columns wide"
-		}
-		return m, nil
-	}
-	if m.focus == focusSession && m.sessionPaneVisible() && m.prefix == "" && !k.isPrefix(key) && !is(key, k.NextFocus) && !is(key, k.PrevFocus) && !is(key, k.Send) {
-		return m.updateSessions(msg)
 	}
 	if m.prefix != "" {
 		seq := m.prefix + " " + key
@@ -1404,10 +1388,6 @@ func (m *Model) drag(i int) {
 func (m Model) window(seq string) focusArea {
 	k, f := m.keys, m.focus
 	switch {
-	case is(seq, k.WindowLeft) && f == focusSession:
-		return focusDiff
-	case is(seq, k.WindowRight) && f == focusDiff && m.sessionPaneVisible():
-		return focusSession
 	case is(seq, k.WindowLeft) && f >= focusDiff && !m.hideTree:
 		return focusFiles
 	case is(seq, k.WindowRight) && f < focusDiff:
@@ -1508,9 +1488,6 @@ func (m *Model) cycleFocus(step focusArea) {
 }
 
 func (m Model) focusCount() focusArea {
-	if m.sessionPaneVisible() {
-		return 5
-	}
 	if m.showList {
 		return 4
 	}
@@ -1628,18 +1605,6 @@ func (m *Model) openFile() tea.Cmd {
 	if _, err := os.Stat(path); err != nil {
 		m.warning = rel + " is not in the working tree"
 		return nil
-	}
-	if m.reviewRef != "" && m.sessions.reference != nil {
-		root, ref, line, reference := m.root, m.reviewRef, m.currentLine(), m.sessions.reference
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			current, err := reference(ctx, root)
-			if err == nil && current != ref {
-				err = fmt.Errorf("cannot open %s: the reviewed branch is not checked out in this worktree", rel)
-			}
-			return editorCheckMsg{root: root, ref: ref, path: path, rel: rel, line: line, err: err}
-		}
 	}
 	cmd := editorCommand(os.Getenv, path, m.currentLine())
 	cmd.Dir = m.root
@@ -2017,18 +1982,11 @@ func (m Model) unsent() int {
 }
 
 func (m *Model) sendComments() tea.Cmd {
-	if m.reviewSessionDir != "" && m.reviewSessionDir != m.root {
-		m.warning = "the session's worktree is unavailable; comments were not sent"
-		return nil
-	}
 	if m.unsent() == 0 {
 		m.warning = "no unsent comments to send"
 		return nil
 	}
 	m.notice = fmt.Sprintf("sending %d comments…", m.unsent())
-	if m.sessions.connect != nil && m.sessions.client == nil {
-		return m.connectReviewAgent()
-	}
 	return m.listPanes(true)
 }
 
@@ -2334,7 +2292,7 @@ func (m Model) render() string {
 		return m.renderPulls()
 	}
 	if m.tab == tabSessions {
-		return m.renderSessions()
+		return m.renderAgents()
 	}
 	var panes string
 	if m.help {
@@ -2349,9 +2307,6 @@ func (m Model) render() string {
 				box("commit history", fmt.Sprint(len(m.commitChoices())), m.commitLines(), m.leftWidth(), m.commitsHeight(), focusColor(m.focus == focusCommits)),
 			)
 			panes = lipgloss.JoinHorizontal(lipgloss.Top, left, panes)
-		}
-		if m.sessionPaneVisible() {
-			panes = lipgloss.JoinHorizontal(lipgloss.Top, panes, m.renderSessionPane(m.width-m.reviewWidth(), m.panesHeight()))
 		}
 		if m.modal.open {
 			panes = m.renderModal(panes)
@@ -2657,7 +2612,7 @@ func (m Model) modeChip() string {
 	switch {
 	case m.editing && m.editor.visual, m.modal.open && m.modal.mode() == "visual":
 		name, c = "VISUAL", colorThread
-	case (m.tab == tabSessions || m.sessionPaneVisible()) && m.sessions.typing, m.editing && !m.editor.normal, m.modal.open && (m.modal.mode() == "insert" || m.modal.mode() == "" && m.modal.field() >= 0 && !m.modal.normal):
+	case m.editing && !m.editor.normal, m.modal.open && (m.modal.mode() == "insert" || m.modal.mode() == "" && m.modal.field() >= 0 && !m.modal.normal):
 		name, c = "INSERT", colorAdd
 	case m.searching:
 		name, c = "SEARCH", colorNote

@@ -276,13 +276,26 @@ type Host interface {
 }
 
 type AgentPane struct {
+	ID        string
+	Name      string
+	Directory string
+	Worktree  string
+	Session   string
+	Branch    string
+	Title     string
+	State     string
+	Model     string
+}
+
+type AgentKind struct {
 	ID   string
 	Name string
 }
 
 type Agent interface {
 	Panes(ctx context.Context) ([]AgentPane, error)
-	// Prompt sends text to pane, or starts a new agent when pane has no ID, and returns the agent's name.
+	Available(ctx context.Context) ([]AgentKind, error)
+	Start(ctx context.Context, kind AgentKind, dir, text string) (AgentPane, error)
 	Prompt(ctx context.Context, pane AgentPane, text string) (string, error)
 }
 
@@ -643,6 +656,47 @@ func (s *Service) AgentPanes(ctx context.Context) ([]AgentPane, error) {
 		return nil, errNoAgent
 	}
 	return s.agent.Panes(ctx)
+}
+
+func (s *Service) AgentKinds(ctx context.Context) ([]AgentKind, error) {
+	if s.agent == nil {
+		return nil, errNoAgent
+	}
+	return s.agent.Available(ctx)
+}
+
+func (s *Service) StartAgent(ctx context.Context, kind AgentKind, dir, text string) (AgentPane, error) {
+	if s.agent == nil {
+		return AgentPane{}, errNoAgent
+	}
+	return s.agent.Start(ctx, kind, dir, text)
+}
+
+func (s *Service) FocusAgent(ctx context.Context, pane AgentPane) error {
+	agent, ok := s.agent.(interface {
+		Focus(context.Context, AgentPane) error
+	})
+	if !ok {
+		return errors.New("focusing an agent is unavailable")
+	}
+	return agent.Focus(ctx, pane)
+}
+
+func (s *Service) InterruptAgent(ctx context.Context, pane AgentPane) error {
+	agent, ok := s.agent.(interface {
+		Interrupt(context.Context, AgentPane) error
+	})
+	if !ok {
+		return errors.New("interrupting an agent is unavailable")
+	}
+	return agent.Interrupt(ctx, pane)
+}
+
+func (s *Service) PromptAgent(ctx context.Context, pane AgentPane, text string) (string, error) {
+	if s.agent == nil {
+		return "", errNoAgent
+	}
+	return s.agent.Prompt(ctx, pane, text)
 }
 
 func (s *Service) SendComments(ctx context.Context, pane AgentPane) (string, error) {
