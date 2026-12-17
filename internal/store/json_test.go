@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -159,6 +160,68 @@ func TestUpdateAndDeleteCommentsByID(t *testing.T) {
 	got, _ := reopened.Comments(ctx, "b")
 	if len(got) != 2 || got[0].Body != "keep" || got[0].Replies != nil || got[1].Body != "reply" || !reflect.DeepEqual(got[1].Replies, []string{"done"}) {
 		t.Fatalf("persisted comments = %+v", got)
+	}
+}
+
+func TestWriteFailsWhenLockCannotBeOpened(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddComment(context.Background(), "branch", review.Comment{Body: "test"}); err == nil {
+		t.Fatal("expected an error when the lock is unavailable")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("state file exists or cannot be checked: %v", err)
+	}
+}
+
+func TestConcurrentInstancesKeepEveryComment(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.json")
+	const count = 40
+	stores := make([]*JSON, count)
+	for i := range stores {
+		var err error
+		stores[i], err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := make(chan struct{})
+	errs := make(chan error, count)
+	for i, s := range stores {
+		go func() {
+			<-start
+			errs <- s.AddComment(context.Background(), "branch", review.Comment{Body: fmt.Sprint(i)})
+		}()
+	}
+	close(start)
+	for range count {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	comments, err := stores[0].Comments(context.Background(), "branch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(comments) != count {
+		t.Fatalf("got %d comments, want %d", len(comments), count)
+	}
+	seen := make(map[string]bool, count)
+	for _, c := range comments {
+		seen[c.Body] = true
+	}
+	for i := range count {
+		if !seen[fmt.Sprint(i)] {
+			t.Fatalf("missing comment %d", i)
+		}
 	}
 }
 

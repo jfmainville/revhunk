@@ -7,7 +7,7 @@ Revhunk is a pull request review tool with a Bubble Tea terminal interface. It r
 - Go 1.26 or later
 - A [Nerd Font](https://www.nerdfonts.com) version 3 or later set as the terminal font, since the icons are Nerd Font glyphs from GitHub's Octicons
 - `git`
-- [herdr](https://herdr.dev) or `tuios` with Claude Code or opencode, only to send comments with `S`
+- [herdr](https://herdr.dev) or `tuios` with a supported coding agent, only to manage panes and send comments with `S`
 - The [GitHub CLI](https://cli.github.com), `gh`, signed in with `gh auth login`, only for the **Pull Request** tab
 
 ## Install
@@ -28,22 +28,22 @@ Run `revhunk upgrade` to replace the binary with the latest release. The downloa
 
 ## Status bar
 
-The bar under the panes shows the mode on the left and messages on the right, each after an icon, `x-circle` for an error, `alert` for a warning, `check` for a result, or a spinner while loading or sending. A message clears after 5 seconds, or at the next key, and a spinner stays until the work is done. On the Agent tab the bar also shows the branch, the search, and the comment and viewed counts.
+The bar under the panes shows the mode on the left and messages on the right, each after an icon, `x-circle` for an error, `alert` for a warning, `check` for a result, or a spinner while loading or sending. A message clears after 5 seconds, or at the next key, and a spinner stays until the work is done. On the Review tab the bar also shows the branch, the search, and the comment and viewed counts.
 
-## Agent tab
+## Review tab
 
-Run Revhunk from inside a git repository. The **Agent** tab compares the current branch with its base branch, from their merge base to the working tree, so commits, staged and unstaged edits, and untracked files all show. Untracked files that are binary or larger than 1 MB are listed without a diff.
+Run Revhunk from inside a git repository. The **Review** tab compares the current branch with its base branch, from their merge base to the working tree, so commits, staged and unstaged edits, and untracked files all show. Untracked files that are binary or larger than 1 MB are listed without a diff.
 
 - **commits** lists `all changes` and each commit on the branch. Selecting a commit shows only that commit's diff. The pane takes at most 10 rows, or a third of the height when that is smaller, and scrolls to keep the selected commit in view.
 - **files** lists the changed files grouped by directory, each with its added and removed line counts, and the totals in the pane title. Reviewed files move to a **Reviewed** section at the bottom, listed by full path. Marking a file reviewed from this pane selects the next file still to review. Selecting a file scrolls the diff to it, and moving through the diff keeps the file under the cursor selected, marked with a yellow bar.
 - **continuous diff** shows every file one after another, with the base branch it compares against in its title, each under a header with its status, line counts, and viewed state. Added and removed lines are tinted, each line shows its number in the current file, or in the old file for removed lines, and code is syntax highlighted. Like on GitHub, each removed line is paired in order with an added line of the same change, and the words that differ between them get a stronger tint, unless the lines share less than half their text. The diff shows as soon as it loads and its colors follow a moment later, since highlighting a large diff takes longer than reading it. Lines wider than the pane wrap onto the next rows without changing the file.
 - Comments are drawn inline under the line, range, or file header they belong to. They support Markdown, and a ` ```suggestion ` block is shown as a suggested change against the commented lines.
 - **comments**, hidden until `t` is pressed, lists every comment on the branch with its file, lines, commit, and state. `enter` jumps to the selected comment, switching to its commit view when needed, `x` resolves or reopens it, and `dd` deletes it. Resolved comments show a `check` icon and the `resolved` state.
-- A file marked viewed collapses and stays viewed until its diff changes. The reload notices the change, on the Agent tab and in a pull request's review diff, and expands the file again as not viewed.
+- A file marked viewed collapses and stays viewed until its diff changes. The reload notices the change, on the Review tab and in a pull request's review diff, and expands the file again as not viewed.
 
 Comments and viewed state are saved per branch in `.git/revhunk.json`. When Revhunk starts, it drops the comments and viewed state of branches that no longer exist locally, or whose upstream is gone after a `git fetch --prune`. The current branch, even a detached `HEAD`, is always kept.
 
-`S` sends the comments not sent yet to the Claude Code or opencode session open in this repository, and `y` copies the same text to the clipboard. The text lists each comment with its ID, file, lines, commit, the commented code, and the replies so far, and asks the agent to answer each one with `revhunk reply <id> "<text>"`. `S` uses the multiplexer Revhunk runs in: `tuios` when `TUIOS_PANE_ID` is set, `herdr` when `HERDR_PANE_ID` is set, and an error otherwise. It picks the first Claude Code or opencode pane whose directory is inside the repository, skipping the pane Revhunk runs in, from `tuios list-agents --json` or `herdr agent list`. With no such pane, it starts Claude Code in a new pane next to Revhunk. It submits the text with `herdr agent prompt`, or queues it with `tuios queue -w`, and marks the comments sent once the multiplexer accepts it. With `tuios`, a queued message the agent never takes shows in the Inbox instead. Comments stay drafts when sending fails.
+`S` sends the comments not sent yet to a live coding-agent pane open in this repository, and `y` copies the same text to the clipboard. The text lists each comment with its ID, file, lines, commit, the commented code, and the replies so far, and asks the agent to answer each one with `revhunk reply <id> "<text>"`. `S` uses the multiplexer Revhunk runs in: `tuios` when `TUIOS_PANE_ID` is set, `herdr` when `HERDR_PANE_ID` is set, and an error otherwise. It lists only active panes from `tuios list-agents --json` or `herdr agent list`, skipping the pane Revhunk runs in. It submits the text with `herdr agent prompt`, or queues it with `tuios queue -w`, and marks the comments sent once the multiplexer accepts it. Cleared panes disappear from the list and remain drafts until sent to another live pane.
 
 `gf` hands the pane to `$VISUAL`, else `$EDITOR`, else `nvim`, run as `<editor> +<line> <file>` from the repository root, and Revhunk comes back and refreshes when the editor exits. On a removed line it opens the nearest line that still exists.
 
@@ -195,6 +195,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, development commands, co
 | `internal/review`          | Review and pull request domain types, diff line parsing, the `Source`, `Store`, `Host`, and `Agent` boundaries, and the `Service` that all clients use. It has no UI dependencies. |
 | `internal/provider/git`    | Local git provider implementing `review.Source` for the commits on the current branch                                                                                              |
 | `internal/provider/github` | GitHub provider through `gh`, implementing `review.Host` for pull requests, and `review.Source` and `review.Store` for a pull request's review diff                                |
-| `internal/agent`           | Sends prompts to a Claude Code or opencode session in a `herdr` or `tuios` pane, or starts one, implementing `review.Agent`                                                        |
+| `internal/agent`           | Lists active panes and starts, prompts, or queues supported coding agents in `herdr`, `tuios`, or `tmux`, implementing `review.Agent`                                              |
 | `internal/store`           | JSON file store implementing `review.Store`                                                                                                                                        |
 | `internal/tui`             | Bubble Tea presentation layer, with `chroma` for syntax highlighting, `glamour` for Markdown comments, and every default key binding in `keys.go`                                  |

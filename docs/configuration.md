@@ -1,6 +1,6 @@
 # Configuration
 
-Revhunk reads `config.toml` when it starts. The file lives under `$XDG_CONFIG_HOME/revhunk/`, or under `~/.config/revhunk/` when `XDG_CONFIG_HOME` is unset or relative. A missing file keeps the defaults.
+Revhunk reads `config.toml` when it starts. The file lives under `$XDG_CONFIG_HOME/revhunk/`, or under `~/.config/revhunk/` when `XDG_CONFIG_HOME` is unset or relative. A missing file keeps the defaults. The old `sessions-tab`, `agent-tab`, `pulls-tab`, `session-child`, `session-input`, `session-prompt`, `session-review`, and `session-stop` keys remain accepted as aliases for their corresponding `agents-tab`, `review-tab`, `pull-request-tab`, and `agent-*` keys.
 
 ## Precedence
 
@@ -67,8 +67,13 @@ next-match = ["n", "ctrl+n"]
 prev-match = ["N", "ctrl+p"]
 delete-char = ["backspace"]
 open-file = ["g f"]
-agent-tab = ["1"]
-pulls-tab = ["2"]
+agents-tab = ["1"]
+review-tab = ["2"]
+pull-request-tab = ["3"]
+agent-start = ["N"]
+agent-prompt = ["p"]
+agent-review = ["r"]
+agent-interrupt = ["ctrl+x"]
 next-filter = ["s"]
 edit-pr = ["g e"]
 open-diff = ["g d"]
@@ -161,8 +166,13 @@ Each row is one setting. `Keybinding` is the field name in `keyMap` in `internal
 | `keys.prev-match`        | `PrevMatch`       | `N`, `ctrl+p`                | Go to the previous search match.                                                                                     |
 | `keys.delete-char`       | `DeleteChar`      | `backspace`                  | Delete the character before the cursor in a text field.                                                              |
 | `keys.open-file`         | `OpenFile`        | `g f`                        | Open the file at the cursor in `$EDITOR`.                                                                            |
-| `keys.agent-tab`         | `AgentTab`        | `1`                          | Switch to the Agent tab.                                                                                             |
-| `keys.pulls-tab`         | `PullsTab`        | `2`                          | Switch to the Pull Request tab.                                                                                      |
+| `keys.agents-tab`        | `AgentsTab`       | `1`                          | Switch to the Agents tab.                                                                                            |
+| `keys.review-tab`        | `ReviewTab`       | `2`                          | Switch to the Review tab.                                                                                            |
+| `keys.pull-request-tab`  | `PullRequestTab`  | `3`                          | Switch to the Pull Request tab.                                                                                      |
+| `keys.agent-start`       | `AgentStart`      | `N`                          | Start an agent in the selected worktree.                                                                             |
+| `keys.agent-prompt`      | `AgentPrompt`     | `p`                          | Prompt the selected agent.                                                                                           |
+| `keys.agent-review`      | `AgentReview`     | `r`                          | Open the selected agent's worktree in the Review tab.                                                                |
+| `keys.agent-interrupt`   | `AgentInterrupt`  | `ctrl+x`                     | Interrupt the selected agent.                                                                                        |
 | `keys.next-filter`       | `NextFilter`      | `s`                          | Cycle the pull request filter.                                                                                       |
 | `keys.edit-pr`           | `EditPR`          | `g e`                        | Edit the pull request title and description, or the reviewed pull request in a review diff.                          |
 | `keys.open-diff`         | `OpenDiff`        | `g d`                        | Review the diff of the branch's pull request.                                                                        |

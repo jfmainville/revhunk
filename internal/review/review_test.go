@@ -464,6 +464,14 @@ func (a *fakeAgent) Panes(context.Context) ([]review.AgentPane, error) {
 	return a.panes, a.listErr
 }
 
+func (a *fakeAgent) Available(context.Context) ([]review.AgentKind, error) {
+	return nil, nil
+}
+
+func (a *fakeAgent) Start(context.Context, review.AgentKind, string, string) (review.AgentPane, error) {
+	return review.AgentPane{}, nil
+}
+
 func (a *fakeAgent) Prompt(_ context.Context, pane review.AgentPane, text string) (string, error) {
 	a.pane, a.text = pane, text
 	if a.during != nil {
@@ -490,6 +498,25 @@ func promptService(t *testing.T, agent review.Agent) *review.Service {
 		}
 	}
 	return svc
+}
+
+func TestPromptAgentTargetsPaneAndHandlesMissingAgent(t *testing.T) {
+	a := &fakeAgent{}
+	svc := promptService(t, a)
+	pane := review.AgentPane{ID: "p1"}
+	name, err := svc.PromptAgent(context.Background(), pane, "hello")
+	if err != nil || name != "opencode" || a.pane.ID != "p1" || a.text != "hello" {
+		t.Fatalf("prompt = %s, %+v, %q, %v", name, a.pane, a.text, err)
+	}
+	if _, err := promptService(t, nil).PromptAgent(context.Background(), pane, "hello"); err == nil {
+		t.Fatal("missing agent accepted")
+	}
+	if err := svc.FocusAgent(context.Background(), pane); err == nil {
+		t.Fatal("unsupported focus accepted")
+	}
+	if err := svc.InterruptAgent(context.Background(), pane); err == nil {
+		t.Fatal("unsupported interrupt accepted")
+	}
 }
 
 func TestPromptListsEveryCommentWithItsCode(t *testing.T) {
@@ -525,6 +552,49 @@ func TestPromptErrors(t *testing.T) {
 	sourceErr := errors.New("bad revision")
 	if _, err := review.NewService(&fakeSource{err: sourceErr}, st, nil, "b").Prompt(ctx); !errors.Is(err, sourceErr) {
 		t.Fatalf("source error = %v", err)
+	}
+}
+
+func TestWithStoreSeparatesReviewState(t *testing.T) {
+	svc := promptService(t, nil)
+	other := svc.WithStore(newStore(t))
+	if comments, err := other.Comments(context.Background()); err != nil || len(comments) != 0 {
+		t.Fatalf("new store comments = %v, %v", comments, err)
+	}
+	if comments, err := svc.Comments(context.Background()); err != nil || len(comments) != 4 {
+		t.Fatalf("original store comments = %v, %v", comments, err)
+	}
+}
+
+func TestHistoricalKeepsTheOriginalAndUsesItsOwnSource(t *testing.T) {
+	svc := promptService(t, nil)
+	svc.CurrentBranch = func(context.Context) (string, error) { return "other", nil }
+	svc.Exists = func(string) bool { return false }
+	historical := svc.Historical(&fakeSource{files: map[string][]review.File{"": {{Path: "historic"}}}}, "old")
+	files, err := historical.Files(context.Background(), "")
+	if err != nil || len(files) != 1 || files[0].Path != "historic" || historical.Branch() != "old" || svc.Branch() != "feature" {
+		t.Fatalf("historical files = %+v, %v", files, err)
+	}
+	if next, err := historical.SyncBranch(context.Background()); err != nil || next.Branch() != "old" {
+		t.Fatal("historical review should not follow the checked out branch")
+	}
+	if count, err := historical.PruneComments(context.Background(), nil); err != nil || count != 0 {
+		t.Fatal("historical review should not prune using the working tree")
+	}
+}
+
+func TestWithAgentReplacesAgentWithoutChangingOriginal(t *testing.T) {
+	originalAgent := &fakeAgent{panes: []review.AgentPane{{ID: "original"}}}
+	newAgent := &fakeAgent{panes: []review.AgentPane{{ID: "new"}}}
+	svc := promptService(t, originalAgent)
+	next := svc.WithAgent(newAgent)
+	original, err := svc.AgentPanes(context.Background())
+	if err != nil || len(original) != 1 || original[0].ID != "original" {
+		t.Fatalf("original panes = %v, %v", original, err)
+	}
+	got, err := next.AgentPanes(context.Background())
+	if err != nil || len(got) != 1 || got[0].ID != "new" || next.Branch() != svc.Branch() {
+		t.Fatalf("replacement panes = %v, %v", got, err)
 	}
 }
 

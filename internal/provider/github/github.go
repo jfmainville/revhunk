@@ -17,11 +17,15 @@ import (
 )
 
 type Client struct {
-	Run func(ctx context.Context, args ...string) ([]byte, error)
+	Dir  string
+	Head string
+	Run  func(ctx context.Context, args ...string) ([]byte, error)
 }
 
-func gh(ctx context.Context, args ...string) ([]byte, error) {
-	out, err := exec.CommandContext(ctx, "gh", args...).Output()
+func gh(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
@@ -34,7 +38,7 @@ func gh(ctx context.Context, args ...string) ([]byte, error) {
 
 func (c Client) run(ctx context.Context, args ...string) ([]byte, error) {
 	if c.Run == nil {
-		return gh(ctx, args...)
+		return gh(ctx, c.Dir, args...)
 	}
 	return c.Run(ctx, args...)
 }
@@ -75,7 +79,12 @@ func (c Client) graphql(ctx context.Context, query string, vars map[string]any, 
 }
 
 func (c Client) BranchPullRequest(ctx context.Context) (review.PullRequest, error) {
-	data, err := c.run(ctx, "pr", "view", "--json=url")
+	args := []string{"pr", "view"}
+	if c.Head != "" {
+		args = append(args, c.Head)
+	}
+	args = append(args, "--json=url")
+	data, err := c.run(ctx, args...)
 	if err != nil {
 		return review.PullRequest{}, err
 	}

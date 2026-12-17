@@ -25,7 +25,7 @@ func TestTmuxPanesListsRecognizedAgentsInRepoExceptSelf(t *testing.T) {
 
 	panes, err := (Tmux{Dir: "/repo"}).Panes(context.Background())
 
-	want := []review.AgentPane{{ID: "%1", Name: "Codex"}, {ID: "%3", Name: "opencode"}, {ID: "%4", Name: "Claude Code"}}
+	want := []review.AgentPane{{ID: "%1", Name: "Codex", Directory: "/repo", Worktree: "/repo", Title: "Codex"}, {ID: "%3", Name: "opencode", Directory: "/repo/sub", Worktree: "/repo", Title: "opencode"}, {ID: "%4", Name: "Claude Code", Directory: "/repo", Worktree: "/repo", Title: "Claude Code"}}
 	if err != nil || !reflect.DeepEqual(panes, want) {
 		t.Fatalf("Panes = %+v, %v, want %+v", panes, err, want)
 	}
@@ -62,6 +62,71 @@ func TestTmuxPromptRejectsEmptyAndCurrentPane(t *testing.T) {
 	}
 	if _, err := tmuxPrompt(t, review.AgentPane{ID: "%0", Name: "Revhunk"}); err == nil || !strings.Contains(err.Error(), "own tmux pane") {
 		t.Fatalf("current pane error = %v", err)
+	}
+}
+
+func TestTmuxStartAndFocusUseReturnedPane(t *testing.T) {
+	log := fakeTmux(t, `if [ "$1" = split-window ]; then printf '%%7'; fi
+if [ "$1" = display-message ]; then printf '0 0'; fi`)
+	pane, err := (Tmux{}).Start(context.Background(), review.AgentKind{ID: "codex", Name: "Codex"}, "/repo", "")
+	if err != nil || pane.ID != "%7" {
+		t.Fatalf("start = %+v, %v", pane, err)
+	}
+	if err := (Tmux{}).Focus(context.Background(), pane); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Tmux{}).Interrupt(context.Background(), pane); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(calls(t, log), "\n"); !strings.Contains(got, "select-pane -t %7") || !strings.Contains(got, "send-keys -t %7 C-c") {
+		t.Fatalf("calls = %s", got)
+	}
+	if _, err := (Tmux{}).Start(context.Background(), review.AgentKind{ID: "codex"}, "/repo", "first prompt"); err == nil {
+		t.Fatal("tmux must reject an unsafe first prompt")
+	}
+}
+
+func TestTmuxFocusHandlesZoom(t *testing.T) {
+	for _, tc := range []struct {
+		state   string
+		want    string
+		wantErr bool
+	}{
+		{"1 0", "display-message -p -t %2 #{window_zoomed_flag} #{pane_active}\nresize-pane -Z -t %2\nselect-window -t %2\nselect-pane -t %2", false},
+		{"1 1", "display-message -p -t %2 #{window_zoomed_flag} #{pane_active}\nselect-window -t %2\nselect-pane -t %2", false},
+		{"0 0", "display-message -p -t %2 #{window_zoomed_flag} #{pane_active}\nselect-window -t %2\nselect-pane -t %2", false},
+		{"invalid", "display-message -p -t %2 #{window_zoomed_flag} #{pane_active}", true},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			log := fakeTmux(t, `if [ "$1" = display-message ]; then printf '%s' '`+tc.state+`'; fi`)
+			err := (Tmux{}).Focus(context.Background(), review.AgentPane{ID: "%2"})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v", err)
+			}
+			if got := strings.Join(calls(t, log), "\n"); got != tc.want {
+				t.Fatalf("calls = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTmuxStartNormalizesAgentAliases(t *testing.T) {
+	for _, tc := range []struct{ id, command string }{
+		{"claude-code", "claude"},
+		{"claude code", "claude"},
+		{"gemini-cli", "gemini"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			log := fakeTmux(t, `if [ "$1" = split-window ]; then printf '%%7'; fi`)
+			_, err := (Tmux{}).Start(context.Background(), review.AgentKind{ID: tc.id, Name: tc.id}, "/repo", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(calls(t, log), "\n")
+			if !strings.HasSuffix(got, " "+tc.command) {
+				t.Fatalf("split command = %q", got)
+			}
+		})
 	}
 }
 

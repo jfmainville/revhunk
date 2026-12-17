@@ -35,6 +35,7 @@ const (
 	focusFiles
 	focusDiff
 	focusComments
+	focusSession
 )
 
 type resizeAxis int
@@ -84,6 +85,7 @@ type parsed struct {
 }
 
 type loadedMsg struct {
+	generation  uint64
 	pruned      int
 	commits     []review.Commit
 	diff        parsed
@@ -123,6 +125,12 @@ type editedMsg struct {
 	err  error
 }
 
+type editorCheckMsg struct {
+	root, ref, path, rel string
+	line                 int
+	err                  error
+}
+
 type polledMsg struct {
 	generation  uint64
 	svc         *review.Service
@@ -157,6 +165,10 @@ type Model struct {
 	svc              *review.Service
 	root             string
 	base             string
+	reviewRef        string
+	reviewPane       review.AgentPane
+	reviewSessionDir string
+	reviewSessions   bool
 	commits          []review.Commit
 	commit           int
 	uncommitted      parsed
@@ -204,6 +216,7 @@ type Model struct {
 	resizeAxis       resizeAxis
 	resizeOffset     int
 	tab              int
+	agentManager     agentManagerState
 	host             review.Host
 	openReview       func(review.PullRequest) *review.Service
 	checkout         func(context.Context, review.PullRequest) error
@@ -220,23 +233,46 @@ type Model struct {
 	blurred          bool
 }
 
+func (m Model) reviewWidth() int {
+	return m.width
+}
+
+func (m *Model) showReview() tea.Cmd {
+	m.tab = tabReview
+	m.rendered = map[int][]string{}
+	m.relayout()
+	return nil
+}
+
 func New(svc *review.Service, root, base string) Model {
 	return Model{
-		svc:       svc,
-		root:      root,
-		base:      base,
-		viewed:    map[string]bool{},
-		collapsed: map[string]bool{},
-		rendered:  map[int][]string{},
-		anchor:    -1,
-		dragFrom:  -1,
-		keys:      defaultKeys("space"),
-		register:  &vimRegister{},
-		focus:     focusFiles,
-		loading:   true,
-		every:     pollEvery,
-		pulls:     pullsState{details: map[string]review.PullRequest{}, markdown: map[string][]string{}},
+		svc:            svc,
+		tab:            tabReview,
+		root:           root,
+		base:           base,
+		viewed:         map[string]bool{},
+		collapsed:      map[string]bool{},
+		rendered:       map[int][]string{},
+		anchor:         -1,
+		dragFrom:       -1,
+		keys:           defaultKeys("space"),
+		register:       &vimRegister{},
+		focus:          focusFiles,
+		loading:        true,
+		baseGeneration: 1,
+		every:          pollEvery,
+		pulls:          pullsState{details: map[string]review.PullRequest{}, markdown: map[string][]string{}},
 	}
+}
+
+func (m Model) WithAgentsTab() Model {
+	m.tab = tabAgents
+	return m
+}
+
+func (m Model) WithReviewTab() Model {
+	m.tab = tabReview
+	return m
 }
 
 func (m Model) WithLeader(leader string) Model {
@@ -251,10 +287,10 @@ func (m Model) WithKeys(keys map[string][]string) (Model, error) {
 }
 
 func (m Model) Init() tea.Cmd {
-	svc := m.svc
+	svc, generation := m.svc, m.baseGeneration
 	return func() tea.Msg {
 		ctx := context.Background()
-		var msg loadedMsg
+		msg := loadedMsg{generation: generation}
 		if msg.commits, msg.err = svc.Commits(ctx); msg.err != nil {
 			return msg
 		}
@@ -322,7 +358,7 @@ func (m Model) statusTick() tea.Cmd {
 }
 
 func (m Model) status() (string, string) {
-	list := m.tab == tabPulls && m.pr.Number == 0
+	list := m.tab == tabPullRequest && m.pr.Number == 0
 	err := m.err
 	if list {
 		err = m.pulls.err
@@ -362,15 +398,23 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.focus == focusSession {
+			m.focus = focusDiff
+		}
 		m.rendered = map[int][]string{}
 		if m.editing {
 			m.editor.area.SetWidth(m.editorWidth())
 		}
 		m.relayout()
 		if m.diff != nil {
-			return m.updateNested(msg)
+			updated, cmd := m.updateNested(msg)
+			return updated, cmd
 		}
+		return m, nil
 	case loadedMsg:
+		if msg.generation != 0 && msg.generation != m.baseGeneration {
+			return m, nil
+		}
 		m.loading, m.err = false, msg.err
 		if msg.pruned > 0 {
 			m.notice = prunedNotice(msg.pruned)
@@ -382,13 +426,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.comments = msg.comments
 		m.setFiles(msg.diff)
 		files := m.files
-		return m, tea.Batch(m.tick(), func() tea.Msg { return colorMsg(parsed{}.parse(files)) }, m.startPulls())
+		cmd := tea.Batch(m.tick(), func() tea.Msg { return colorMsg(parsed{}.parse(files)) }, m.startPulls())
+		if m.tab == tabAgents {
+			cmd = tea.Batch(cmd, m.showAgents())
+		}
+		return m, cmd
 	case colorMsg:
 		m.takeTokens(parsed(msg))
 		m.rendered = map[int][]string{}
 		return m, nil
 	case tickMsg:
-		if m.blurred || (m.tab == tabPulls && m.pr.Number == 0) {
+		if m.blurred || (m.tab == tabPullRequest && m.pr.Number == 0) {
 			return m, m.tick()
 		}
 		return m, m.poll()
@@ -446,6 +494,58 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case panesMsg:
 		return m, m.applyPanes(msg)
+	case agentKindsMsg:
+		m.applyAgentKinds(msg)
+		return m, nil
+	case agentListMsg:
+		m.applyAgentList(msg)
+		return m, nil
+	case agentPromptMsg:
+		m.err, m.notice = msg.err, ""
+		if msg.err == nil {
+			m.notice = "sent prompt to " + msg.name
+			return m, nil
+		}
+		if !m.modal.open && m.tab == tabAgents {
+			cmd := m.openModal(modalAgentPrompt, review.PullRequest{})
+			m.modal.panes = []review.AgentPane{msg.pane}
+			m.modal.title = "prompt · " + msg.pane.Name
+			m.modal.area.SetValue(msg.text)
+			m.modal.warning = msg.err.Error()
+			return m, cmd
+		}
+		return m, nil
+	case agentStartedMsg:
+		m.err, m.notice = msg.err, ""
+		if msg.err == nil {
+			m.notice = "started " + msg.pane.Name
+			if m.tab == tabAgents {
+				return m, m.refreshAgents()
+			}
+		}
+		return m, nil
+	case agentReviewMsg:
+		if m.tab != tabAgents || msg.generation != m.agentManager.generation || len(m.agentManager.panes) == 0 || (m.agentManager.panes[m.agentManager.selected].ID != msg.pane.ID || m.agentManager.panes[m.agentManager.selected].Session != msg.pane.Session) {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.err = msg.err
+			return m, nil
+		}
+		next := msg.model
+		next.keys, next.register = m.keys, m.register
+		next.agent, next.saveAgent = m.agent, m.saveAgent
+		next.width, next.height = m.width, m.height
+		next.agentManager = m.agentManager
+		next.reviewPane = msg.pane
+		next.tab = tabReview
+		next.relayout()
+		return next, next.Init()
+	case agentTickMsg:
+		if m.tab == tabAgents && uint64(msg) == m.agentManager.generation {
+			return m, tea.Batch(m.refreshAgents(), m.agentTick())
+		}
+		return m, nil
 	case pullsMsg:
 		return m, m.applyPulls(msg)
 	case detailMsg:
@@ -455,14 +555,25 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case leftMsg:
 		return m, m.dropLeft(msg.key)
 	case nestedMsg:
-		if _, ok := msg.msg.(tickMsg); ok && m.diff != nil && msg.gen == m.diffGen && m.tab != tabPulls {
+		if _, ok := msg.msg.(tickMsg); ok && m.diff != nil && msg.gen == m.diffGen && m.tab != tabPullRequest {
 			return m, nest(m.diff.tick(), m.diffGen)
 		}
 		if m.diff != nil && msg.gen == m.diffGen {
 			return m.updateNested(msg.msg)
 		}
+	case editorCheckMsg:
+		if msg.root != m.root || msg.ref != m.reviewRef {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.warning = msg.err.Error()
+			return m, nil
+		}
+		cmd := editorCommand(os.Getenv, msg.path, msg.line)
+		cmd.Dir = msg.root
+		return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return editedMsg{path: msg.rel, err: err} })
 	case editedMsg:
-		if m.diff != nil && m.tab == tabPulls {
+		if m.diff != nil && m.tab == tabPullRequest {
 			return m.updateNested(msg)
 		}
 		m.err, m.notice = msg.err, "edited "+msg.path
@@ -487,7 +598,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.editor.area, cmd = m.editor.area.Update(msg)
 			m.editor.record(before, snapshotArea(&m.editor.area), mode)
 			m.fitEditor()
-		case m.diff != nil && m.tab == tabPulls:
+		case m.diff != nil && m.tab == tabPullRequest:
 			return m.updateNested(msg)
 		}
 		return m, cmd
@@ -499,15 +610,19 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseClickMsg, tea.MouseWheelMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
 		if c, ok := msg.(tea.MouseClickMsg); ok && c.Button == tea.MouseLeft && c.Y == 0 && m.pr.Number == 0 && !m.help && !m.modal.open && !m.editing {
 			switch tabAt(c.X, tabNames, 1) {
-			case tabAgent:
-				m.tab = tabAgent
-				return m, nil
-			case tabPulls:
+			case tabAgents:
+				return m, m.showAgents()
+			case tabReview:
+				return m, m.showReview()
+			case tabPullRequest:
 				return m, m.showPulls()
 			}
 		}
-		if m.tab == tabPulls && m.pr.Number == 0 {
+		if m.tab == tabPullRequest && m.pr.Number == 0 {
 			return m.pullsMouse(msg)
+		}
+		if m.tab == tabAgents {
+			return m.agentsMouse(msg)
 		}
 	}
 	switch msg := msg.(type) {
@@ -545,17 +660,21 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateSearch(msg)
 		}
 		key, d := msg.String(), m.diff
-		if m.pr.Number == 0 && !m.help && m.prefix == "" && (d == nil || m.tab != tabPulls || (!d.typing() && !d.help && d.prefix == "")) {
+		if m.pr.Number == 0 && !m.help && m.prefix == "" && (d == nil || m.tab != tabPullRequest || (!d.typing() && !d.help && d.prefix == "")) {
 			switch {
-			case is(key, m.keys.AgentTab):
-				m.tab = tabAgent
-				return m, nil
-			case is(key, m.keys.PullsTab):
+			case is(key, m.keys.AgentsTab):
+				return m, m.showAgents()
+			case is(key, m.keys.ReviewTab):
+				return m, m.showReview()
+			case is(key, m.keys.PullRequestTab):
 				return m, m.showPulls()
 			}
 		}
-		if m.tab == tabPulls && m.pr.Number == 0 {
+		if m.tab == tabPullRequest && m.pr.Number == 0 {
 			return m.updatePullsKey(msg)
+		}
+		if m.tab == tabAgents {
+			return m.updateAgentList(msg)
 		}
 		return m.updateKey(msg)
 	}
@@ -773,6 +892,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.prefix != "" {
 		seq := m.prefix + " " + key
 		m.prefix = ""
+		if m.tab == tabReview && seq == "g b" {
+			return m, m.changeLocalBase()
+		}
 		switch {
 		case is(seq, k.Top):
 			m.cursor, m.offset = 0, 0
@@ -800,7 +922,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.listPanes(false)
 		case is(seq, k.ChangeBase) && m.pr.Number > 0:
 			return m, m.changeBase(m.pr)
-		case is(seq, k.ChangeBase):
+		case is(seq, k.ChangeBase) && m.tab == tabReview:
 			return m, m.changeLocalBase()
 		case is(seq, k.EditPR) && m.pr.Number > 0:
 			return m, m.openModal(modalEdit, m.pr)
@@ -842,7 +964,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cycleFocus(-1)
 	case is(key, k.Edit):
 		return m, m.editComment()
-	case is(key, k.Comments) && m.tab == tabAgent:
+	case is(key, k.Comments) && m.tab == tabReview:
 		m.showList = !m.showList
 		m.focus = focusComments
 		if !m.showList {
@@ -1293,15 +1415,15 @@ func (m *Model) resize(seq string) {
 			delta = -4
 		}
 		if delta != 0 && !m.hideTree {
-			limit := max(m.width-20, 1)
+			limit := max(m.reviewWidth()-20, 1)
 			m.leftPaneWidth = min(max(m.leftWidth()+delta, min(18, limit)), limit)
 		}
 	} else if m.focus == focusDiff {
 		switch {
 		case is(seq, k.ResizeWide):
-			m.leftPaneWidth = max(m.leftWidth()-4, min(18, max(m.width-20, 1)))
+			m.leftPaneWidth = max(m.leftWidth()-4, min(18, max(m.reviewWidth()-20, 1)))
 		case is(seq, k.ResizeNarrow):
-			limit := max(m.width-20, 1)
+			limit := max(m.reviewWidth()-20, 1)
 			m.leftPaneWidth = min(m.leftWidth()+4, limit)
 		}
 	}
@@ -1344,7 +1466,7 @@ func (m *Model) startResize(x, y int) bool {
 func (m *Model) resizeAt(x, y int) {
 	switch m.resizeAxis {
 	case resizeColumns:
-		limit := max(m.width-20, 1)
+		limit := max(m.reviewWidth()-20, 1)
 		m.leftPaneWidth = min(max(x+1-m.resizeOffset, min(18, limit)), limit)
 	case resizeRows:
 		limit := max(m.panesHeight()-3, 1)
@@ -1356,6 +1478,9 @@ func (m *Model) resizeAt(x, y int) {
 func (m *Model) cycleFocus(step focusArea) {
 	for {
 		m.focus = (m.focus + step + m.focusCount()) % m.focusCount()
+		if m.focus == focusComments && !m.showList {
+			continue
+		}
 		if !m.hideTree || m.focus >= focusDiff {
 			return
 		}
@@ -2075,18 +2200,19 @@ func (m Model) leftWidth() int {
 	if m.hideTree {
 		return 0
 	}
-	limit := max(m.width-20, 1)
-	width := min(36, m.width/3)
+	widthAvailable := m.reviewWidth()
+	limit := max(widthAvailable-20, 1)
+	width := min(36, widthAvailable/3)
 	if m.leftPaneWidth > 0 {
 		width = min(max(m.leftPaneWidth, min(18, limit)), limit)
 	}
 	additions, deletions := m.fileTotals()
 	needed := lipgloss.Width(fmt.Sprintf("+%d -%d", additions, deletions)) + 2
-	return min(max(width, needed), max(m.width-4, 1))
+	return min(max(width, needed), max(widthAvailable-4, 1))
 }
 
 func (m Model) diffWidth() int {
-	return max(m.width-m.leftWidth()-2, 0)
+	return max(m.reviewWidth()-m.leftWidth()-2, 0)
 }
 
 func (m Model) panesHeight() int {
@@ -2094,7 +2220,7 @@ func (m Model) panesHeight() int {
 }
 
 func (m Model) listHeight() int {
-	if !m.showList || m.tab != tabAgent {
+	if !m.showList || m.tab != tabReview {
 		return 0
 	}
 	return min(max(len(m.comments), 1), 8, max(m.height/3-2, 1)) + 2
@@ -2159,17 +2285,20 @@ func (m Model) render() string {
 	if m.width == 0 {
 		return ""
 	}
-	if m.tab == tabPulls && m.pr.Number == 0 {
+	if m.tab == tabPullRequest && m.pr.Number == 0 {
 		if m.diff != nil {
 			return m.diff.render()
 		}
 		return m.renderPulls()
 	}
+	if m.tab == tabAgents {
+		return m.renderAgents()
+	}
 	var panes string
 	if m.help {
 		panes = box("help · "+label(m.keys.Cancel)+" closes", "", m.helpLines(), m.width, m.panesHeight(), colorPrimary)
 	} else {
-		panes = box("diff", m.rangeLabel(), m.diffLines(), m.width-m.leftWidth(), m.panesHeight(), focusColor(m.focus == focusDiff))
+		panes = box("diff", m.rangeLabel(), m.diffLines(), m.reviewWidth()-m.leftWidth(), m.panesHeight(), focusColor(m.focus == focusDiff))
 		if !m.hideTree {
 			files, _ := m.fileLines()
 			title, totals := m.explorerHeader()
@@ -2240,7 +2369,7 @@ func box(title, right string, lines []string, width, height int, accent color.Co
 	return strings.Join(out, "\n")
 }
 
-var tabNames = []string{"Agent", "Pull Request"}
+var tabNames = []string{"Agents", "Review", "Pull Request"}
 
 func tabAt(x int, names []string, gap int) int {
 	for i, name := range names {

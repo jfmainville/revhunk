@@ -41,6 +41,51 @@ func (t Tmux) Prompt(ctx context.Context, pane review.AgentPane, text string) (s
 	return pane.Name, err
 }
 
+func (Tmux) Available(context.Context) ([]review.AgentKind, error) {
+	return installed(tmuxNames), nil
+}
+
+func (t Tmux) Start(ctx context.Context, kind review.AgentKind, dir, text string) (review.AgentPane, error) {
+	if text != "" {
+		return review.AgentPane{}, errors.New("tmux cannot reliably send a first prompt before the agent is ready")
+	}
+	out, err := tmuxRun(ctx, "split-window", "-d", "-h", "-P", "-F", "#{pane_id}", "-c", dir, commandName(kind.ID))
+	if err != nil {
+		return review.AgentPane{}, err
+	}
+	id := strings.TrimSpace(string(out))
+	if id == "" {
+		return review.AgentPane{}, errors.New("tmux created an agent pane but returned no pane ID")
+	}
+	return review.AgentPane{ID: id, Name: kind.Name, Directory: dir}, nil
+}
+
+func (Tmux) Interrupt(ctx context.Context, pane review.AgentPane) error {
+	_, err := tmuxRun(ctx, "send-keys", "-t", pane.ID, "C-c")
+	return err
+}
+
+func (Tmux) Focus(ctx context.Context, pane review.AgentPane) error {
+	out, err := tmuxRun(ctx, "display-message", "-p", "-t", pane.ID, "#{window_zoomed_flag} #{pane_active}")
+	if err != nil {
+		return err
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "1 0":
+		if _, err := tmuxRun(ctx, "resize-pane", "-Z", "-t", pane.ID); err != nil {
+			return err
+		}
+	case "0 0", "0 1", "1 1":
+	default:
+		return errors.New("tmux returned an invalid zoom state")
+	}
+	if _, err := tmuxRun(ctx, "select-window", "-t", pane.ID); err != nil {
+		return err
+	}
+	_, err = tmuxRun(ctx, "select-pane", "-t", pane.ID)
+	return err
+}
+
 func (t Tmux) Panes(ctx context.Context) ([]review.AgentPane, error) {
 	const format = "#{pane_id}\\t#{pane_current_path}\\t#{pane_current_command}\\t#{pane_title}"
 	out, err := tmuxRun(ctx, "list-panes", "-a", "-F", format)
@@ -48,6 +93,7 @@ func (t Tmux) Panes(ctx context.Context) ([]review.AgentPane, error) {
 		return nil, err
 	}
 	var panes []review.AgentPane
+	dirs := worktreeDirs(ctx, t.Dir)
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		fields := strings.SplitN(line, "\t", 4)
 		if len(fields) != 4 {
@@ -57,8 +103,9 @@ func (t Tmux) Panes(ctx context.Context) ([]review.AgentPane, error) {
 		if name == "" {
 			name = tmuxNames[strings.ToLower(fields[3])]
 		}
-		if name != "" && inRepo(fields[1], t.Dir) && fields[0] != os.Getenv("TMUX_PANE") {
-			panes = append(panes, review.AgentPane{ID: fields[0], Name: name})
+		tree, inTree := inWorktrees(fields[1], dirs)
+		if name != "" && inTree && fields[0] != os.Getenv("TMUX_PANE") {
+			panes = append(panes, review.AgentPane{ID: fields[0], Name: name, Directory: fields[1], Worktree: tree.dir, Branch: tree.branch, Title: fields[3]})
 		}
 	}
 	return panes, nil

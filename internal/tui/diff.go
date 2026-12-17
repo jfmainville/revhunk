@@ -370,8 +370,12 @@ func lineLabel(c review.Comment) string {
 	return fmt.Sprintf("L%d-%d", c.Start, c.End)
 }
 
-func renderMarkdown(body string, width int) []string {
-	r, err := glamour.NewTermRenderer(glamour.WithStyles(markdownConfig), glamour.WithWordWrap(width))
+func renderMarkdown(body string, width int, preserveNewLines bool) []string {
+	options := []glamour.TermRendererOption{glamour.WithStyles(markdownConfig), glamour.WithWordWrap(width)}
+	if preserveNewLines {
+		options = append(options, glamour.WithPreservedNewLines())
+	}
+	r, err := glamour.NewTermRenderer(options...)
 	if err == nil {
 		if out, err := r.Render(body); err == nil {
 			body = out
@@ -415,7 +419,7 @@ func commentBox(kind, right string, lines []string, width int) []string {
 
 func renderComment(c review.Comment, original []string, width int) []string {
 	wrap := max(commentWidth(width)-4, 10)
-	lines := renderMarkdown(expandSuggestions(c.Body, original), wrap)
+	lines := renderMarkdown(expandSuggestions(c.Body, original), wrap, false)
 	reply := iconReply + " agent reply"
 	if c.Author != "" {
 		reply = iconReply + " reply"
@@ -426,7 +430,7 @@ func renderComment(c review.Comment, original []string, width int) []string {
 			label, r = iconReply+" your reply", body
 		}
 		lines = append(lines, "", lipgloss.NewStyle().Foreground(colorThread).Render(label))
-		lines = append(lines, renderMarkdown(r, wrap)...)
+		lines = append(lines, renderMarkdown(r, wrap, false)...)
 	}
 	return commentBox(c.Kind, lineLabel(c)+" · "+commentState(c), lines, width)
 }

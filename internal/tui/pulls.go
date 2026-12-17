@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	tabAgent = iota
-	tabPulls
+	tabAgents = iota
+	tabReview
+	tabPullRequest
 )
 
 type pullFilter struct{ name, query string }
@@ -110,6 +111,8 @@ const (
 	modalClose
 	modalCreate
 	modalAgents
+	modalAgentPrompt
+	modalStartAgent
 	modalTarget
 	modalLocalBase
 )
@@ -275,7 +278,7 @@ func nest(cmd tea.Cmd, gen int) tea.Cmd {
 }
 
 func (m *Model) showPulls() tea.Cmd {
-	m.tab = tabPulls
+	m.tab = tabPullRequest
 	if m.host == nil {
 		m.pulls.err = errors.New("pull requests need the GitHub CLI, gh")
 		return nil
@@ -338,7 +341,7 @@ func (m Model) fetchPR(repo string, number int) tea.Cmd {
 }
 
 func (m *Model) openPR(msg openPRMsg) tea.Cmd {
-	if msg.err != nil && m.tab == tabPulls {
+	if msg.err != nil && m.tab == tabPullRequest {
 		m.pulls.err = msg.err
 		return nil
 	}
@@ -457,7 +460,7 @@ func (m *Model) dropLeft(key string) tea.Cmd {
 }
 
 func (m Model) pullsTicked() tea.Cmd {
-	if m.tab != tabPulls || m.host == nil || m.diff != nil || m.blurred {
+	if m.tab != tabPullRequest || m.host == nil || m.diff != nil || m.blurred {
 		return m.pullsTick()
 	}
 	cmds := []tea.Cmd{m.pullsTick(), m.fetchPulls()}
@@ -656,7 +659,7 @@ func commentItems(pr review.PullRequest) []commentItem {
 }
 
 func (m *Model) reviewPullRequest(host review.Host, pr review.PullRequest) {
-	m.host, m.pr, m.tab, m.every = host, pr, tabPulls, reviewPollEvery
+	m.host, m.pr, m.tab, m.every = host, pr, tabPullRequest, reviewPollEvery
 	m.keys.Send.SetEnabled(false)
 	m.keys.Copy.SetEnabled(false)
 	m.keys.DeleteAll.SetEnabled(false)
@@ -743,6 +746,8 @@ func (m *Model) openModal(kind modalKind, pr review.PullRequest) tea.Cmd {
 	d := modalState{open: true, kind: kind, pr: pr}
 	d.shared, d.headlineVim.shared = m.register, m.register
 	switch kind {
+	case modalAgentPrompt:
+		d.title, d.hasArea = "prompt agent", true
 	case modalEdit:
 		d.title, d.hasArea, d.titled = fmt.Sprintf("edit #%d", pr.Number), true, true
 	case modalTarget:
@@ -1132,11 +1137,11 @@ func (m Model) dropdownLines() []string {
 		if d.expanded && d.focus == n {
 			arrow = iconDropdownOpen
 		}
-		shown := cmp.Or(dr.value(), "default branch")
+		shown, width := cmp.Or(dr.value(), "default branch"), dr.width()
 		if n > 0 {
 			lines = append(lines, "")
 		}
-		lines = append(lines, " "+labelStyle.Render(fmt.Sprintf("%-10s", dr.name))+" "+value.Render(fmt.Sprintf(" %-*s%s ", dr.width()-2, shown, arrow)))
+		lines = append(lines, " "+labelStyle.Render(fmt.Sprintf("%-10s", dr.name))+" "+value.Render(fmt.Sprintf(" %-*s%s ", width-2, shown, arrow)))
 	}
 	return append(lines, "")
 }
@@ -1147,27 +1152,30 @@ func (m Model) dropdownList() string {
 		return ""
 	}
 	dr := d.drops[d.focus]
+	width := dr.width()
 	var items []string
 	if dr.searchable {
 		search := "/ press / to filter"
 		if dr.filtering {
 			search = "/ " + dr.query + "▏"
 		}
-		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", dr.width(), search)))
+		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", width, ansi.Truncate(search, width, "…"))))
 	}
 	matches := dr.matches()
 	choice := slices.Index(matches, dr.choice)
 	top := max(choice-dropdownRows+1, 0)
 	visible := matches[top:min(top+dropdownRows, len(matches))]
 	if len(visible) == 0 {
-		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", dr.width(), "no branches match")))
+		message := "no branches match"
+		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", width, ansi.Truncate(message, width, "…"))))
 	}
 	for _, index := range visible {
 		style, mark := lipgloss.NewStyle().Foreground(colorForeground).Background(colorPanel), "  "
 		if index == dr.choice {
 			style, mark = lipgloss.NewStyle().Foreground(colorOnPrimary).Background(colorPrimary), iconCollapsed+" "
 		}
-		items = append(items, style.Render(fmt.Sprintf("%-*s", dr.width(), mark+dr.choices[index])))
+		text := ansi.Truncate(ansi.Strip(mark+dr.choices[index]), width, "…")
+		items = append(items, style.Render(text+strings.Repeat(" ", max(width-lipgloss.Width(text), 0))))
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorPrimary).BorderBackground(colorPanel).Render(strings.Join(items, "\n"))
 }
@@ -1291,7 +1299,7 @@ func (d *modalState) field() int {
 }
 
 func (d *modalState) dropdown() bool {
-	return (d.hasArea || d.kind == modalTarget || d.kind == modalLocalBase) && len(d.drops) > 0
+	return (d.hasArea || d.kind == modalTarget || d.kind == modalLocalBase || d.kind == modalStartAgent) && len(d.drops) > 0
 }
 
 func (d *modalState) setFocus(i int) tea.Cmd {
@@ -1477,10 +1485,12 @@ func quote(n review.Note) string {
 
 func (m Model) saveModal() (tea.Model, tea.Cmd) {
 	d, host := m.modal, m.host
-	for _, dr := range d.drops {
-		if dr.searchable && len(dr.matches()) == 0 {
-			m.warning = "no branches match"
-			return m, nil
+	if d.kind == modalCreate || d.kind == modalTarget || d.kind == modalLocalBase {
+		for _, dr := range d.drops {
+			if dr.searchable && len(dr.matches()) == 0 {
+				m.warning = "no branches match"
+				return m, nil
+			}
 		}
 	}
 	body := strings.TrimSpace(d.area.Value())
@@ -1492,6 +1502,35 @@ func (m Model) saveModal() (tea.Model, tea.Cmd) {
 	var notice string
 	var action func(context.Context) error
 	switch d.kind {
+	case modalStartAgent:
+		if len(d.drops) == 0 || d.drops[0].choice >= len(m.agentManager.available) {
+			m.warning = "select an agent"
+			return m, nil
+		}
+		kind, svc, dir := m.agentManager.available[d.drops[0].choice], m.svc, m.root
+		if m.agentManager.selected >= 0 && m.agentManager.selected < len(m.agentManager.panes) {
+			if worktree := agentWorktree(m.agentManager.panes[m.agentManager.selected]); worktree != "" {
+				dir = worktree
+			}
+		}
+		m.modal = modalState{}
+		m.notice = "starting agent…"
+		return m, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			pane, err := svc.StartAgent(ctx, kind, dir, "")
+			return agentStartedMsg{pane: pane, err: err}
+		}
+	case modalAgentPrompt:
+		pane, svc := d.panes[0], m.svc
+		m.modal = modalState{}
+		m.notice = "sending prompt…"
+		return m, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			name, err := svc.PromptAgent(ctx, pane, body)
+			return agentPromptMsg{pane: pane, text: body, name: name, err: err}
+		}
 	case modalCreate:
 		title, description := strings.TrimSpace(d.headline.Value()), body
 		if title == "" {
@@ -1826,7 +1865,7 @@ func (p pullsState) render(body string, width int) []string {
 	if lines, ok := p.markdown[key]; ok {
 		return lines
 	}
-	lines := renderMarkdown(body, max(width, 10))
+	lines := renderMarkdown(body, max(width, 10), false)
 	if p.markdown != nil {
 		p.markdown[key] = lines
 	}
