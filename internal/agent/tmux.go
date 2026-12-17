@@ -49,7 +49,7 @@ func (t Tmux) Start(ctx context.Context, kind review.AgentKind, dir, text string
 	if text != "" {
 		return review.AgentPane{}, errors.New("tmux cannot reliably send a first prompt before the agent is ready")
 	}
-	out, err := tmuxRun(ctx, "split-window", "-d", "-h", "-P", "-F", "#{pane_id}", "-c", dir, kind.ID)
+	out, err := tmuxRun(ctx, "split-window", "-d", "-h", "-P", "-F", "#{pane_id}", "-c", dir, commandName(kind.ID))
 	if err != nil {
 		return review.AgentPane{}, err
 	}

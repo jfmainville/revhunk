@@ -28,18 +28,18 @@ Run `revhunk upgrade` to replace the binary with the latest release. The downloa
 
 ## Status bar
 
-The bar under the panes shows the mode on the left and messages on the right, each after an icon, `x-circle` for an error, `alert` for a warning, `check` for a result, or a spinner while loading or sending. A message clears after 5 seconds, or at the next key, and a spinner stays until the work is done. On the Agent tab the bar also shows the branch, the search, and the comment and viewed counts.
+The bar under the panes shows the mode on the left and messages on the right, each after an icon, `x-circle` for an error, `alert` for a warning, `check` for a result, or a spinner while loading or sending. A message clears after 5 seconds, or at the next key, and a spinner stays until the work is done. On the Review tab the bar also shows the branch, the search, and the comment and viewed counts.
 
-## Agent tab
+## Review tab
 
-Run Revhunk from inside a git repository. The **Agent** tab compares the current branch with its base branch, from their merge base to the working tree, so commits, staged and unstaged edits, and untracked files all show. Untracked files that are binary or larger than 1 MB are listed without a diff.
+Run Revhunk from inside a git repository. The **Review** tab compares the current branch with its base branch, from their merge base to the working tree, so commits, staged and unstaged edits, and untracked files all show. Untracked files that are binary or larger than 1 MB are listed without a diff.
 
 - **commits** lists `all changes` and each commit on the branch. Selecting a commit shows only that commit's diff. The pane takes at most 10 rows, or a third of the height when that is smaller, and scrolls to keep the selected commit in view.
 - **files** lists the changed files grouped by directory, each with its added and removed line counts, and the totals in the pane title. Reviewed files move to a **Reviewed** section at the bottom, listed by full path. Marking a file reviewed from this pane selects the next file still to review. Selecting a file scrolls the diff to it, and moving through the diff keeps the file under the cursor selected, marked with a yellow bar.
 - **continuous diff** shows every file one after another, with the base branch it compares against in its title, each under a header with its status, line counts, and viewed state. Added and removed lines are tinted, each line shows its number in the current file, or in the old file for removed lines, and code is syntax highlighted. Like on GitHub, each removed line is paired in order with an added line of the same change, and the words that differ between them get a stronger tint, unless the lines share less than half their text. The diff shows as soon as it loads and its colors follow a moment later, since highlighting a large diff takes longer than reading it. Lines wider than the pane wrap onto the next rows without changing the file.
 - Comments are drawn inline under the line, range, or file header they belong to. They support Markdown, and a ` ```suggestion ` block is shown as a suggested change against the commented lines.
 - **comments**, hidden until `t` is pressed, lists every comment on the branch with its file, lines, commit, and state. `enter` jumps to the selected comment, switching to its commit view when needed, `x` resolves or reopens it, and `dd` deletes it. Resolved comments show a `check` icon and the `resolved` state.
-- A file marked viewed collapses and stays viewed until its diff changes. The reload notices the change, on the Agent tab and in a pull request's review diff, and expands the file again as not viewed.
+- A file marked viewed collapses and stays viewed until its diff changes. The reload notices the change, on the Review tab and in a pull request's review diff, and expands the file again as not viewed.
 
 Comments and viewed state are saved per branch in `.git/revhunk.json`. When Revhunk starts, it drops the comments and viewed state of branches that no longer exist locally, or whose upstream is gone after a `git fetch --prune`. The current branch, even a detached `HEAD`, is always kept.
 

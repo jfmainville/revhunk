@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	tabSessions = iota
-	tabAgent
-	tabPulls
+	tabAgents = iota
+	tabReview
+	tabPullRequest
 )
 
 type pullFilter struct{ name, query string }
@@ -278,7 +278,7 @@ func nest(cmd tea.Cmd, gen int) tea.Cmd {
 }
 
 func (m *Model) showPulls() tea.Cmd {
-	m.tab = tabPulls
+	m.tab = tabPullRequest
 	if m.host == nil {
 		m.pulls.err = errors.New("pull requests need the GitHub CLI, gh")
 		return nil
@@ -341,7 +341,7 @@ func (m Model) fetchPR(repo string, number int) tea.Cmd {
 }
 
 func (m *Model) openPR(msg openPRMsg) tea.Cmd {
-	if msg.err != nil && m.tab == tabPulls {
+	if msg.err != nil && m.tab == tabPullRequest {
 		m.pulls.err = msg.err
 		return nil
 	}
@@ -460,7 +460,7 @@ func (m *Model) dropLeft(key string) tea.Cmd {
 }
 
 func (m Model) pullsTicked() tea.Cmd {
-	if m.tab != tabPulls || m.host == nil || m.diff != nil || m.blurred {
+	if m.tab != tabPullRequest || m.host == nil || m.diff != nil || m.blurred {
 		return m.pullsTick()
 	}
 	cmds := []tea.Cmd{m.pullsTick(), m.fetchPulls()}
@@ -659,7 +659,7 @@ func commentItems(pr review.PullRequest) []commentItem {
 }
 
 func (m *Model) reviewPullRequest(host review.Host, pr review.PullRequest) {
-	m.host, m.pr, m.tab, m.every = host, pr, tabPulls, reviewPollEvery
+	m.host, m.pr, m.tab, m.every = host, pr, tabPullRequest, reviewPollEvery
 	m.keys.Send.SetEnabled(false)
 	m.keys.Copy.SetEnabled(false)
 	m.keys.DeleteAll.SetEnabled(false)
@@ -1508,8 +1508,10 @@ func (m Model) saveModal() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		kind, svc, dir := m.agentManager.available[d.drops[0].choice], m.svc, m.root
-		if len(m.agentManager.panes) > 0 && m.agentManager.panes[m.agentManager.selected].Directory != "" {
-			dir = m.agentManager.panes[m.agentManager.selected].Directory
+		if m.agentManager.selected >= 0 && m.agentManager.selected < len(m.agentManager.panes) {
+			if worktree := agentWorktree(m.agentManager.panes[m.agentManager.selected]); worktree != "" {
+				dir = worktree
+			}
 		}
 		m.modal = modalState{}
 		m.notice = "starting agent…"

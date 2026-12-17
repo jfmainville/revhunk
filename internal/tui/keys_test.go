@@ -31,6 +31,24 @@ func TestOverrideReplacesKeysAndDisablesOnEmptyList(t *testing.T) {
 	}
 }
 
+func TestOverrideSupportsLegacyTabAndAgentKeys(t *testing.T) {
+	k := defaultKeys("space")
+	if err := k.override(map[string][]string{
+		"sessions-tab":  {"A1"},
+		"agent-tab":     {"R"},
+		"pulls-tab":     {"P1"},
+		"session-input": {"I"},
+	}); err != nil {
+		t.Fatalf("override() error = %v", err)
+	}
+	if !is("A1", k.AgentsTab) || !is("R", k.ReviewTab) || !is("P1", k.PullRequestTab) || !is("I", k.AgentPrompt) {
+		t.Fatalf("legacy aliases not applied: agents=%v review=%v pulls=%v prompt=%v", k.AgentsTab.Keys(), k.ReviewTab.Keys(), k.PullRequestTab.Keys(), k.AgentPrompt.Keys())
+	}
+	if err := k.override(map[string][]string{"session-tree": {"T"}}); err == nil {
+		t.Fatal("removed session binding should no longer be accepted")
+	}
+}
+
 func TestOverrideReachesOperatorKeys(t *testing.T) {
 	k := defaultKeys("space")
 	if err := k.override(map[string][]string{"ops.inner-change": {"c p"}}); err != nil {

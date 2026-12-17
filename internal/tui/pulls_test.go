@@ -280,7 +280,7 @@ func TestAgentCommentsDoNotShrinkPullRequestView(t *testing.T) {
 	m, _ := pullsModel(t)
 	m = pressRun(t, m, "2", "t")
 	if !m.showList || m.listHeight() == 0 || !strings.Contains(screen(m), "review comments") {
-		t.Fatal("the Agent comment pane should be visible")
+		t.Fatal("the Review comment pane should be visible")
 	}
 	m = pressRun(t, m, "3")
 	if m.listHeight() != 0 || m.panesHeight() != m.height-paneTop-2 || strings.Contains(screen(m), "review comments") {
@@ -291,21 +291,21 @@ func TestAgentCommentsDoNotShrinkPullRequestView(t *testing.T) {
 	}
 	m = pressRun(t, m, "2")
 	if !m.showList || m.listHeight() == 0 || !strings.Contains(screen(m), "review comments") {
-		t.Fatal("the Agent comment pane should be restored when returning")
+		t.Fatal("the Review comment pane should be restored when returning")
 	}
 	m = pressRun(t, m, "3", "g", "d", "t")
 	if m.diff == nil || m.diff.showList || m.diff.listHeight() != 0 || strings.Contains(screen(m), "review comments") {
-		t.Fatal("the Pull Request review diff should not open the Agent comment pane")
+		t.Fatal("the Pull Request review diff should not open the Review comment pane")
 	}
 }
 
-func TestPullsTabListsPullRequestsWithDetails(t *testing.T) {
+func TestPullRequestTabListsPullRequestsWithDetails(t *testing.T) {
 	m, host := pullsModel(t)
-	if m.tab != tabPulls || !host.has("list assignee:@me") || !host.has("detail o/r#7") || host.has("detail o/s#8") {
+	if m.tab != tabPullRequest || !host.has("list assignee:@me") || !host.has("detail o/r#7") || host.has("detail o/s#8") {
 		t.Fatalf("tab=%d calls=%q", m.tab, host.calls)
 	}
 	out := screen(m)
-	for _, want := range []string{"Agent", "Pull Request", "pull requests", "assigned · 2", "#7", "Add login", "o/r", "2h", "#8", "Fix logout", "o/s", "2d", "author", "updated",
+	for _, want := range []string{"Review", "Pull Request", "pull requests", "assigned · 2", "#7", "Add login", "o/r", "2h", "#8", "Fix logout", "o/s", "2d", "author", "updated",
 		"#7 o/r", "Overview", "Activity", "Comments", "Commits", "Files", " OPEN ", "+10 -2 · 1 files · 1 commits",
 		"assignees  @me", "reviewers   @bob   @cy", "labels     auth", "checks     ✓ 1  ● 1  ✗ 1", "✓ build success", "✗ test failure", "description", "Adds login support"} {
 		if !strings.Contains(out, want) {
@@ -338,8 +338,8 @@ func TestPullsTabListsPullRequestsWithDetails(t *testing.T) {
 		t.Fatalf("the list should show the failing checks, and the draft icon in place of the state icon:\n%s", out)
 	}
 	m = pressRun(t, m, "2")
-	if m.tab != tabAgent || !strings.Contains(screen(m), "diff") {
-		t.Fatal("1 should go back to the Agent tab")
+	if m.tab != tabReview || !strings.Contains(screen(m), "diff") {
+		t.Fatal("2 should go back to the Review tab")
 	}
 	calls := len(host.calls)
 	if m = pressRun(t, m, "3"); len(host.calls) != calls {
@@ -347,7 +347,7 @@ func TestPullsTabListsPullRequestsWithDetails(t *testing.T) {
 	}
 }
 
-func TestPullsTabWithoutHostOrWithErrors(t *testing.T) {
+func TestPullRequestTabWithoutHostOrWithErrors(t *testing.T) {
 	m, _ := loaded(t)
 	m = pressRun(t, m, "3")
 	if !strings.Contains(screen(m), "pull requests need the GitHub CLI") {
@@ -605,10 +605,10 @@ func TestActionsListEveryPullRequestAction(t *testing.T) {
 	}
 	agent, _ := loaded(t)
 	if footer := ansi.Strip(agent.footer()); strings.Contains(footer, "actions") {
-		t.Fatal("the Agent tab has no pull request actions")
+		t.Fatal("the Review tab has no pull request actions")
 	}
 	if agent, _ = press(t, agent, "A"); agent.modal.open {
-		t.Fatal("A does nothing on the Agent tab")
+		t.Fatal("A does nothing on the Review tab")
 	}
 }
 
@@ -916,7 +916,7 @@ func TestLabelsPickerSetsLabels(t *testing.T) {
 	}
 }
 
-func TestPollingRefreshesOnlyOnThePullsTab(t *testing.T) {
+func TestPollingRefreshesOnlyOnThePullRequestTab(t *testing.T) {
 	m, host := pullsModel(t)
 	calls := len(host.calls)
 	m = drainCmd(t, m, m.pullsTicked())
@@ -926,7 +926,7 @@ func TestPollingRefreshesOnlyOnThePullsTab(t *testing.T) {
 	m = pressRun(t, m, "2")
 	calls = len(host.calls)
 	if msg := m.pullsTicked()(); msg != (pullsTickMsg{}) || len(host.calls) != calls {
-		t.Fatal("ticks on the Agent tab should only schedule the next one")
+		t.Fatal("ticks on the Review tab should only schedule the next one")
 	}
 	if _, cmd := m.Update(pullsTickMsg{}); cmd == nil {
 		t.Fatal("ticks should keep going")
@@ -936,7 +936,7 @@ func TestPollingRefreshesOnlyOnThePullsTab(t *testing.T) {
 func TestReviewDiffOpensAndSubmitsToGitHub(t *testing.T) {
 	m, host := pullsModel(t)
 	m = pressRun(t, m, "g", "d")
-	if m.diff == nil || m.diff.pr.Number != 7 || m.diff.tab != tabPulls {
+	if m.diff == nil || m.diff.pr.Number != 7 || m.diff.tab != tabPullRequest {
 		t.Fatal("gd should open the review diff")
 	}
 	out := screen(m)
@@ -959,7 +959,7 @@ func TestReviewDiffOpensAndSubmitsToGitHub(t *testing.T) {
 	if out := screen(m); !m.diff.modal.open || !strings.Contains(out, "submit your review of #7") || !strings.Contains(out, "review      Comment") || strings.Contains(out, "Approve") || !strings.Contains(out, "start writing... (optional)") {
 		t.Fatalf("the submit action should open the modal with a closed dropdown:\n%s", out)
 	}
-	if m = pressRun(t, m, "2"); m.tab != tabPulls {
+	if m = pressRun(t, m, "2"); m.tab != tabPullRequest {
 		t.Fatal("tab keys are text while the modal is open")
 	}
 	detail := host.details["o/r#7"]
@@ -998,8 +998,8 @@ func TestReviewDiffOpensAndSubmitsToGitHub(t *testing.T) {
 	}
 
 	m = pressRun(t, m, "2")
-	if m.tab != tabAgent || m.diff == nil {
-		t.Fatal("1 should show the Agent tab and keep the review diff")
+	if m.tab != tabReview || m.diff == nil {
+		t.Fatal("1 should show the Review tab and keep the review diff")
 	}
 	if m = pressRun(t, m, "3"); !strings.Contains(screen(m), "vs main") {
 		t.Fatal("2 should come back to the review diff")
@@ -1013,7 +1013,7 @@ func TestReviewDiffOpensAndSubmitsToGitHub(t *testing.T) {
 	if m = pressRun(t, m, "enter", "esc"); m.diff == nil {
 		t.Fatal("esc should clear the search before closing the review diff")
 	}
-	if m = pressRun(t, m, "esc"); m.diff != nil || m.tab != tabPulls {
+	if m = pressRun(t, m, "esc"); m.diff != nil || m.tab != tabPullRequest {
 		t.Fatal("esc should close the review diff")
 	}
 	m.openReview = nil
@@ -1243,18 +1243,18 @@ func TestHintsSkipDisabledBindings(t *testing.T) {
 
 func TestClickingTabsSwitchesThem(t *testing.T) {
 	m, host := pullsModel(t)
-	if m, _ = click(t, m, 10, 0); m.tab != tabAgent {
+	if m, _ = click(t, m, 10, 0); m.tab != tabReview {
 		t.Fatal("clicking Review should open the Review tab")
 	}
-	if m, _ = click(t, m, 17, 0); m.tab != tabAgent {
+	if m, _ = click(t, m, 17, 0); m.tab != tabReview {
 		t.Fatal("the gap between tabs should not switch")
 	}
 	m, cmd := click(t, m, 20, 0)
-	if m.tab != tabPulls || cmd != nil || len(host.calls) != 2 {
+	if m.tab != tabPullRequest || cmd != nil || len(host.calls) != 2 {
 		t.Fatal("clicking Pull Request should reopen the tab without reloading it")
 	}
 	m = pressRun(t, m, "?")
-	if m, _ = click(t, m, 3, 0); m.tab != tabPulls {
+	if m, _ = click(t, m, 3, 0); m.tab != tabPullRequest {
 		t.Fatal("tab clicks are ignored while the help is open")
 	}
 }
@@ -1331,7 +1331,7 @@ func TestAgentViewChangesLocalDiffBase(t *testing.T) {
 	m = m.WithDiffBranches(func(context.Context) ([]string, error) { return []string{"main", "release", "origin/remote-only"}, nil })
 	m = pressRun(t, m, "2")
 	if !strings.Contains(ansi.Strip(m.footer()), "gb base") {
-		t.Fatalf("the Agent view footer should offer gb for the local base:\n%s", ansi.Strip(m.footer()))
+		t.Fatalf("the Review view footer should offer gb for the local base:\n%s", ansi.Strip(m.footer()))
 	}
 	m = pressRun(t, m, "g", "b")
 	if host.has("branch") || host.has("branches o/r") || !m.modal.open || m.modal.kind != modalLocalBase || !m.modal.drops[0].searchable || !slices.Equal(m.modal.drops[0].choices, []string{"main", "release", "origin/remote-only"}) {
@@ -1341,11 +1341,11 @@ func TestAgentViewChangesLocalDiffBase(t *testing.T) {
 	m = typeText(t, m, "remote-only")
 	popup := ansi.Strip(m.dropdownList())
 	if !strings.Contains(popup, "origin/remote-only") || strings.Contains(popup, "main") || strings.Contains(popup, "release") {
-		t.Fatalf("the Agent branch dropdown should filter local and remote choices:\n%s", popup)
+		t.Fatalf("the Review branch dropdown should filter local and remote choices:\n%s", popup)
 	}
 	m = pressRun(t, m, "enter", "ctrl+s")
-	if m.tab != tabAgent || m.base != "origin/remote-only" || m.notice != "changed diff base to origin/remote-only" || slices.ContainsFunc(host.calls, func(call string) bool { return strings.HasPrefix(call, "edit ") }) {
-		t.Fatalf("changing the Agent diff base should stay local, calls=%q base=%q notice=%q", host.calls, m.base, m.notice)
+	if m.tab != tabReview || m.base != "origin/remote-only" || m.notice != "changed diff base to origin/remote-only" || slices.ContainsFunc(host.calls, func(call string) bool { return strings.HasPrefix(call, "edit ") }) {
+		t.Fatalf("changing the Review diff base should stay local, calls=%q base=%q notice=%q", host.calls, m.base, m.notice)
 	}
 
 	failed, _ := pullsModel(t)
@@ -1379,14 +1379,14 @@ func TestStaleDiffPollDoesNotOverwriteNewLocalBase(t *testing.T) {
 	}
 }
 
-func TestAgentTabOpensTheBranchPullRequest(t *testing.T) {
+func TestReviewTabOpensTheBranchPullRequest(t *testing.T) {
 	m, host := pullsModel(t)
 	if m = pressRun(t, m, "2", "g", "e"); host.has("branch") || m.modal.open {
-		t.Fatalf("ge does nothing on the Agent tab, calls=%q", host.calls)
+		t.Fatalf("ge does nothing on the Review tab, calls=%q", host.calls)
 	}
 	m = pressRun(t, m, "g", "d")
-	if m.tab != tabPulls || m.diff == nil || m.diff.pr.Number != 7 {
-		t.Fatal("gd on the Agent tab should open the branch's review diff on the Pull Request tab")
+	if m.tab != tabPullRequest || m.diff == nil || m.diff.pr.Number != 7 {
+		t.Fatal("gd on the Review tab should open the branch's review diff on the Pull Request tab")
 	}
 	calls := len(host.calls)
 	if m = pressRun(t, m, "g", "e"); slices.Contains(host.calls[calls:], "branch") || !m.diff.modal.open || !strings.Contains(screen(m), "edit #7") {
@@ -1394,8 +1394,8 @@ func TestAgentTabOpensTheBranchPullRequest(t *testing.T) {
 	}
 	m = pressRun(t, m, "esc", "esc", "esc", "2")
 	host.detailErr = errors.New("no pull requests found for branch")
-	if m = pressRun(t, m, "g", "d"); m.tab != tabAgent || m.diff != nil || !strings.Contains(screen(m), "no pull requests found") {
-		t.Fatal("a branch without a pull request should show the error and stay on the Agent tab")
+	if m = pressRun(t, m, "g", "d"); m.tab != tabReview || m.diff != nil || !strings.Contains(screen(m), "no pull requests found") {
+		t.Fatal("a branch without a pull request should show the error and stay on the Review tab")
 	}
 	plain, _ := loaded(t)
 	if _, cmd := press(t, plain, "g", "d"); cmd != nil {
@@ -1455,7 +1455,7 @@ func TestURLModalOpensTheReviewDiff(t *testing.T) {
 		t.Fatal("the URL modal should open empty")
 	}
 	m = typeText(t, m, "https://github.com/o/s/pull/8/files")
-	if m = pressRun(t, m, "ctrl+s"); m.modal.open || !host.has("detail o/s#8") || m.diff == nil || m.diff.pr.Number != 8 || m.diff.pr.Repo != "o/s" || m.tab != tabPulls {
+	if m = pressRun(t, m, "ctrl+s"); m.modal.open || !host.has("detail o/s#8") || m.diff == nil || m.diff.pr.Number != 8 || m.diff.pr.Repo != "o/s" || m.tab != tabPullRequest {
 		t.Fatalf("a valid URL should open its review diff, calls=%q", host.calls)
 	}
 	m = pressRun(t, m, "esc")
@@ -1468,18 +1468,18 @@ func TestURLModalOpensTheReviewDiff(t *testing.T) {
 	}
 
 	m = pressRun(t, m, "2", "g", "u")
-	if !m.modal.open || m.tab != tabAgent {
-		t.Fatal("gu should open the URL modal on the Agent tab")
+	if !m.modal.open || m.tab != tabReview {
+		t.Fatal("gu should open the URL modal on the Review tab")
 	}
 	m = typeText(t, m, "https://github.com/o/r/pull/7")
-	if m = pressRun(t, m, "ctrl+s"); m.diff != nil || m.tab != tabAgent || !strings.Contains(screen(m), "Bad credentials") {
-		t.Fatalf("access failures should show on the Agent tab:\n%s", screen(m))
+	if m = pressRun(t, m, "ctrl+s"); m.diff != nil || m.tab != tabReview || !strings.Contains(screen(m), "Bad credentials") {
+		t.Fatalf("access failures should show on the Review tab:\n%s", screen(m))
 	}
 	host.detailErr = nil
 	m = pressRun(t, m, "g", "u")
 	m = typeText(t, m, "https://github.com/o/r/pull/7")
-	if m = pressRun(t, m, "ctrl+s"); m.tab != tabPulls || m.diff == nil || m.diff.pr.Number != 7 {
-		t.Fatal("a valid URL on the Agent tab should open the review diff on the Pull Request tab")
+	if m = pressRun(t, m, "ctrl+s"); m.tab != tabPullRequest || m.diff == nil || m.diff.pr.Number != 7 {
+		t.Fatal("a valid URL on the Review tab should open the review diff on the Pull Request tab")
 	}
 	plain, _ := loaded(t)
 	if plain, _ = press(t, plain, "g", "u"); plain.modal.open {
@@ -1674,7 +1674,7 @@ func TestPollingPausesWhenHiddenOrUnfocused(t *testing.T) {
 	m, host := pullsModel(t)
 	m.every = time.Millisecond
 	if _, ok := update1(t, m, tickMsg{}).(tickMsg); !ok {
-		t.Fatal("the Agent diff should not poll git while the Pull Request tab shows")
+		t.Fatal("the Review diff should not poll git while the Pull Request tab shows")
 	}
 	m = update(t, m, tea.BlurMsg{})
 	calls := len(host.calls)
@@ -2218,11 +2218,11 @@ func TestPullRequestsLoadInTheBackgroundOnceTheBranchLoads(t *testing.T) {
 			return review.NewService(sample, &fakeStore{viewed: map[string]string{}}, nil, prKey(pr))
 		})
 	m = update(t, m, m.Init()())
-	if !m.pulls.started || !m.pulls.loading || m.tab == tabPulls {
-		t.Fatal("the pull request list should start loading without leaving the Agent tab")
+	if !m.pulls.started || !m.pulls.loading || m.tab == tabPullRequest {
+		t.Fatal("the pull request list should start loading without leaving the Review tab")
 	}
 	if _, text := m.status(); text != "" {
-		t.Fatalf("the Agent tab should not show the pull request spinner, got %q", text)
+		t.Fatalf("the Review tab should not show the pull request spinner, got %q", text)
 	}
 	if cmd := m.showPulls(); cmd != nil {
 		t.Fatal("opening the tab should not load the list a second time")

@@ -42,13 +42,7 @@ func (Tuios) Available(context.Context) ([]review.AgentKind, error) {
 }
 
 func (Tuios) Start(ctx context.Context, kind review.AgentKind, dir, text string) (review.AgentPane, error) {
-	command := kind.ID
-	switch command {
-	case "claude-code":
-		command = "claude"
-	case "gemini-cli":
-		command = "gemini"
-	}
+	command := commandName(kind.ID)
 	args := []string{"start-agent", command, "--cwd", dir, "--print-id"}
 	if text != "" {
 		args = append(args, "--prompt", text)

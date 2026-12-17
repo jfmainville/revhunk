@@ -110,7 +110,7 @@ var sample = fakeSource{
 func newModel(t *testing.T, source review.Source, st *fakeStore) Model {
 	t.Helper()
 	m := New(review.NewService(source, st, nil, "feature"), "", "main")
-	m.tab = tabAgent
+	m.tab = tabReview
 	m = update(t, m, m.Init()())
 	return update(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
 }
@@ -200,7 +200,7 @@ func TestLoadedScreenMatchesDesignLayout(t *testing.T) {
 	m, _ := loaded(t)
 	out := screen(m)
 
-	for _, want := range []string{"Agent", "commit history", "all changes", "1111111 add readme", "file explorer", "a/", "M main.go", "diff", "vs main", "A  README.md", "+2 -0", "unseen", "@@ -1,3 +1,4 @@", "no textual changes", "NORMAL", " feature", "0 comments · 0/3 viewed"} {
+	for _, want := range []string{"Review", "commit history", "all changes", "1111111 add readme", "file explorer", "a/", "M main.go", "diff", "vs main", "A  README.md", "+2 -0", "unseen", "@@ -1,3 +1,4 @@", "no textual changes", "NORMAL", " feature", "0 comments · 0/3 viewed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("screen missing %q", want)
 		}
@@ -215,7 +215,7 @@ func TestLoadedScreenMatchesDesignLayout(t *testing.T) {
 
 func TestMainTabsHaveVerticalSpacing(t *testing.T) {
 	m, _ := loaded(t)
-	for _, tab := range []int{tabAgent, tabPulls} {
+	for _, tab := range []int{tabReview, tabPullRequest} {
 		m.tab = tab
 		lines := strings.Split(ansi.Strip(m.tabBar()), "\n")
 		if len(lines) != paneTop || strings.TrimSpace(lines[1]) != "" {
@@ -353,7 +353,7 @@ func TestMouseResizesCommitHistoryFromItsTopBorder(t *testing.T) {
 
 func TestRenderIsEmptyBeforeFirstWindowSizeAndUsesAltScreen(t *testing.T) {
 	m := New(review.NewService(sample, &fakeStore{viewed: map[string]string{}}, nil, "feature"), "", "main")
-	m.tab = tabAgent
+	m.tab = tabReview
 	if out := m.render(); out != "" {
 		t.Fatalf("expected empty render before sizing, got %q", out)
 	}
@@ -1167,7 +1167,7 @@ func TestChangedWordsAreHighlightedOnBothTabs(t *testing.T) {
 	m, _ := loaded(t)
 	m, _ = press(t, m, "l")
 	if out := strings.Join(m.diffLines(), "\n"); !strings.Contains(out, bg(colorDelWord)) || !strings.Contains(out, bg(colorAddWord)) {
-		t.Fatalf("the Agent diff should highlight old and a:\n%s", out)
+		t.Fatalf("the Review diff should highlight old and a:\n%s", out)
 	}
 	pulls, _ := pullsModel(t)
 	pulls = pressRun(t, pulls, "g", "d")
@@ -1247,7 +1247,7 @@ func withComment(t *testing.T, agent review.Agent) Model {
 	t.Helper()
 	st := &fakeStore{viewed: map[string]string{}, comments: []review.Comment{{ID: "c1", Kind: "nit", Path: "a/main.go", Side: review.SideRight, Start: 2, End: 2, Body: "rename"}}}
 	m := New(review.NewService(sample, st, agent, "feature"), "", "main")
-	m.tab = tabAgent
+	m.tab = tabReview
 	m = update(t, m, m.Init()())
 	return update(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
 }
@@ -2605,7 +2605,7 @@ func TestOpenFileWithGF(t *testing.T) {
 	}
 	st := &fakeStore{viewed: map[string]string{}}
 	m := New(review.NewService(sample, st, nil, "feature"), root, "main")
-	m.tab = tabAgent
+	m.tab = tabReview
 	m = update(t, m, m.Init()())
 	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
 

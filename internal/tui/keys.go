@@ -12,113 +12,104 @@ import (
 )
 
 type keyMap struct {
-	Quit            key.Binding
-	ForceQuit       key.Binding
-	Help            key.Binding
-	NextFocus       key.Binding
-	PrevFocus       key.Binding
-	FocusDiff       key.Binding
-	Down            key.Binding
-	Up              key.Binding
-	Top             key.Binding
-	Bottom          key.Binding
-	HalfDown        key.Binding
-	HalfUp          key.Binding
-	PageDown        key.Binding
-	PageUp          key.Binding
-	NextFile        key.Binding
-	PrevFile        key.Binding
-	NextChange      key.Binding
-	PrevChange      key.Binding
-	Open            key.Binding
-	Select          key.Binding
-	Cancel          key.Binding
-	Comment         key.Binding
-	FileComment     key.Binding
-	Delete          key.Binding
-	DeleteAll       key.Binding
-	Viewed          key.Binding
-	Fold            key.Binding
-	Comments        key.Binding
-	Edit            key.Binding
-	Explorer        key.Binding
-	Send            key.Binding
-	Agent           key.Binding
-	Copy            key.Binding
-	Save            key.Binding
-	Newline         key.Binding
-	NextKind        key.Binding
-	PrevKind        key.Binding
-	Search          key.Binding
-	NextMatch       key.Binding
-	PrevMatch       key.Binding
-	DeleteChar      key.Binding
-	OpenFile        key.Binding
-	SessionsTab     key.Binding
-	AgentTab        key.Binding
-	PullsTab        key.Binding
-	SessionChild    key.Binding
-	SessionInput    key.Binding
-	SessionPrompt   key.Binding
-	SessionTree     key.Binding
-	SessionWorktree key.Binding
-	SessionReview   key.Binding
-	SessionPane     key.Binding
-	SessionAllow    key.Binding
-	SessionAlways   key.Binding
-	SessionDeny     key.Binding
-	SessionStop     key.Binding
-	SessionQuestion key.Binding
-	SessionDelete   key.Binding
-	NextFilter      key.Binding
-	EditPR          key.Binding
-	ChangeBase      key.Binding
-	OpenDiff        key.Binding
-	OpenURL         key.Binding
-	CreatePR        key.Binding
-	Actions         key.Binding
-	CommitInfo      key.Binding
-	PickDown        key.Binding
-	PickUp          key.Binding
-	Toggle          key.Binding
-	Reply           key.Binding
-	React           key.Binding
-	Resolve         key.Binding
-	NormalMode      key.Binding
-	LeaveInsert     key.Binding
-	Insert          key.Binding
-	Append          key.Binding
-	InsertStart     key.Binding
-	AppendEnd       key.Binding
-	OpenBelow       key.Binding
-	OpenAbove       key.Binding
-	CharLeft        key.Binding
-	CharRight       key.Binding
-	WordNext        key.Binding
-	WordPrev        key.Binding
-	WordEnd         key.Binding
-	BigWordNext     key.Binding
-	BigWordPrev     key.Binding
-	LineStart       key.Binding
-	FirstNonBlank   key.Binding
-	LineEnd         key.Binding
-	DeleteUnder     key.Binding
-	DeleteBefore    key.Binding
-	PasteAfter      key.Binding
-	PasteBefore     key.Binding
-	Undo            key.Binding
-	Redo            key.Binding
-	Visual          key.Binding
-	VisualLine      key.Binding
-	Ops             operatorKeys
-	WindowLeft      key.Binding
-	WindowDown      key.Binding
-	WindowUp        key.Binding
-	WindowRight     key.Binding
-	ResizeWide      key.Binding
-	ResizeNarrow    key.Binding
-	ResizeTaller    key.Binding
-	ResizeShorter   key.Binding
+	Quit           key.Binding
+	ForceQuit      key.Binding
+	Help           key.Binding
+	NextFocus      key.Binding
+	PrevFocus      key.Binding
+	FocusDiff      key.Binding
+	Down           key.Binding
+	Up             key.Binding
+	Top            key.Binding
+	Bottom         key.Binding
+	HalfDown       key.Binding
+	HalfUp         key.Binding
+	PageDown       key.Binding
+	PageUp         key.Binding
+	NextFile       key.Binding
+	PrevFile       key.Binding
+	NextChange     key.Binding
+	PrevChange     key.Binding
+	Open           key.Binding
+	Select         key.Binding
+	Cancel         key.Binding
+	Comment        key.Binding
+	FileComment    key.Binding
+	Delete         key.Binding
+	DeleteAll      key.Binding
+	Viewed         key.Binding
+	Fold           key.Binding
+	Comments       key.Binding
+	Edit           key.Binding
+	Explorer       key.Binding
+	Send           key.Binding
+	Agent          key.Binding
+	Copy           key.Binding
+	Save           key.Binding
+	Newline        key.Binding
+	NextKind       key.Binding
+	PrevKind       key.Binding
+	Search         key.Binding
+	NextMatch      key.Binding
+	PrevMatch      key.Binding
+	DeleteChar     key.Binding
+	OpenFile       key.Binding
+	AgentsTab      key.Binding
+	ReviewTab      key.Binding
+	PullRequestTab key.Binding
+	AgentStart     key.Binding
+	AgentPrompt    key.Binding
+	AgentReview    key.Binding
+	AgentInterrupt key.Binding
+	NextFilter     key.Binding
+	EditPR         key.Binding
+	ChangeBase     key.Binding
+	OpenDiff       key.Binding
+	OpenURL        key.Binding
+	CreatePR       key.Binding
+	Actions        key.Binding
+	CommitInfo     key.Binding
+	PickDown       key.Binding
+	PickUp         key.Binding
+	Toggle         key.Binding
+	Reply          key.Binding
+	React          key.Binding
+	Resolve        key.Binding
+	NormalMode     key.Binding
+	LeaveInsert    key.Binding
+	Insert         key.Binding
+	Append         key.Binding
+	InsertStart    key.Binding
+	AppendEnd      key.Binding
+	OpenBelow      key.Binding
+	OpenAbove      key.Binding
+	CharLeft       key.Binding
+	CharRight      key.Binding
+	WordNext       key.Binding
+	WordPrev       key.Binding
+	WordEnd        key.Binding
+	BigWordNext    key.Binding
+	BigWordPrev    key.Binding
+	LineStart      key.Binding
+	FirstNonBlank  key.Binding
+	LineEnd        key.Binding
+	DeleteUnder    key.Binding
+	DeleteBefore   key.Binding
+	PasteAfter     key.Binding
+	PasteBefore    key.Binding
+	Undo           key.Binding
+	Redo           key.Binding
+	Visual         key.Binding
+	VisualLine     key.Binding
+	Ops            operatorKeys
+	WindowLeft     key.Binding
+	WindowDown     key.Binding
+	WindowUp       key.Binding
+	WindowRight    key.Binding
+	ResizeWide     key.Binding
+	ResizeNarrow   key.Binding
+	ResizeTaller   key.Binding
+	ResizeShorter  key.Binding
 }
 
 // operatorKeys stay out of the global sequences so c and d remain single keys outside text boxes.
@@ -137,104 +128,95 @@ func bind(keys ...string) key.Binding {
 
 func defaultKeys(leader string) keyMap {
 	return keyMap{
-		Quit:            bind("q"),
-		ForceQuit:       bind("ctrl+c"),
-		Help:            bind("?"),
-		NextFocus:       bind("tab"),
-		PrevFocus:       bind("shift+tab"),
-		FocusDiff:       bind("l"),
-		Down:            bind("j", "down"),
-		Up:              bind("k", "up"),
-		Top:             bind("g g"),
-		Bottom:          bind("G"),
-		HalfDown:        bind("ctrl+d"),
-		HalfUp:          bind("ctrl+u"),
-		PageDown:        bind("pgdown"),
-		PageUp:          bind("pgup", "b"),
-		NextFile:        bind("f", "] f"),
-		PrevFile:        bind("F", "[ f"),
-		NextChange:      bind("h", "}"),
-		PrevChange:      bind("H", "{"),
-		Open:            bind("enter"),
-		Select:          bind("v", "V"),
-		Cancel:          bind("esc"),
-		Comment:         bind("c"),
-		FileComment:     bind("C"),
-		Delete:          bind("d d"),
-		DeleteAll:       bind("D D"),
-		Viewed:          bind("-"),
-		Fold:            bind("z a"),
-		Comments:        bind("t"),
-		Edit:            bind("e"),
-		Explorer:        bind(leader + " e"),
-		Send:            bind("S"),
-		Agent:           bind("g a"),
-		Copy:            bind("y"),
-		Save:            bind("ctrl+s"),
-		Newline:         bind("enter"),
-		NextKind:        bind("tab"),
-		PrevKind:        bind("shift+tab"),
-		Search:          bind("/"),
-		NextMatch:       bind("n", "ctrl+n"),
-		PrevMatch:       bind("N", "ctrl+p"),
-		DeleteChar:      bind("backspace"),
-		OpenFile:        bind("g f"),
-		SessionsTab:     bind("1"),
-		AgentTab:        bind("2"),
-		PullsTab:        bind("3"),
-		SessionChild:    bind("N"),
-		SessionInput:    bind("i"),
-		SessionPrompt:   bind("p"),
-		SessionTree:     bind("ctrl+t"),
-		SessionWorktree: bind("ctrl+n"),
-		SessionReview:   bind("r"),
-		SessionPane:     bind("P"),
-		SessionAllow:    bind("a"),
-		SessionAlways:   bind("A"),
-		SessionDeny:     bind("d"),
-		SessionStop:     bind("ctrl+x"),
-		SessionQuestion: bind("i"),
-		SessionDelete:   bind("d d"),
-		NextFilter:      bind("s"),
-		EditPR:          bind("g e"),
-		ChangeBase:      bind("g b"),
-		OpenDiff:        bind("g d"),
-		OpenURL:         bind("g u"),
-		CreatePR:        bind("g c"),
-		Actions:         bind("A"),
-		CommitInfo:      bind("K"),
-		PickDown:        bind("down", "ctrl+n"),
-		PickUp:          bind("up", "ctrl+p"),
-		Toggle:          bind("space"),
-		Reply:           bind("r"),
-		React:           bind("+"),
-		Resolve:         bind("x"),
-		NormalMode:      bind("esc"),
-		LeaveInsert:     bind("j"),
-		Insert:          bind("i"),
-		Append:          bind("a"),
-		InsertStart:     bind("I"),
-		AppendEnd:       bind("A"),
-		OpenBelow:       bind("o"),
-		OpenAbove:       bind("O"),
-		CharLeft:        bind("h", "left"),
-		CharRight:       bind("l", "right"),
-		WordNext:        bind("w"),
-		WordPrev:        bind("b"),
-		WordEnd:         bind("e"),
-		BigWordNext:     bind("W"),
-		BigWordPrev:     bind("B"),
-		LineStart:       bind("0"),
-		FirstNonBlank:   bind("^"),
-		LineEnd:         bind("$"),
-		DeleteUnder:     bind("x"),
-		DeleteBefore:    bind("X"),
-		PasteAfter:      bind("p"),
-		PasteBefore:     bind("P"),
-		Undo:            bind("u"),
-		Redo:            bind("ctrl+r"),
-		Visual:          bind("v"),
-		VisualLine:      bind("V"),
+		Quit:           bind("q"),
+		ForceQuit:      bind("ctrl+c"),
+		Help:           bind("?"),
+		NextFocus:      bind("tab"),
+		PrevFocus:      bind("shift+tab"),
+		FocusDiff:      bind("l"),
+		Down:           bind("j", "down"),
+		Up:             bind("k", "up"),
+		Top:            bind("g g"),
+		Bottom:         bind("G"),
+		HalfDown:       bind("ctrl+d"),
+		HalfUp:         bind("ctrl+u"),
+		PageDown:       bind("pgdown"),
+		PageUp:         bind("pgup", "b"),
+		NextFile:       bind("f", "] f"),
+		PrevFile:       bind("F", "[ f"),
+		NextChange:     bind("h", "}"),
+		PrevChange:     bind("H", "{"),
+		Open:           bind("enter"),
+		Select:         bind("v", "V"),
+		Cancel:         bind("esc"),
+		Comment:        bind("c"),
+		FileComment:    bind("C"),
+		Delete:         bind("d d"),
+		DeleteAll:      bind("D D"),
+		Viewed:         bind("-"),
+		Fold:           bind("z a"),
+		Comments:       bind("t"),
+		Edit:           bind("e"),
+		Explorer:       bind(leader + " e"),
+		Send:           bind("S"),
+		Agent:          bind("g a"),
+		Copy:           bind("y"),
+		Save:           bind("ctrl+s"),
+		Newline:        bind("enter"),
+		NextKind:       bind("tab"),
+		PrevKind:       bind("shift+tab"),
+		Search:         bind("/"),
+		NextMatch:      bind("n", "ctrl+n"),
+		PrevMatch:      bind("N", "ctrl+p"),
+		DeleteChar:     bind("backspace"),
+		OpenFile:       bind("g f"),
+		AgentsTab:      bind("1"),
+		ReviewTab:      bind("2"),
+		PullRequestTab: bind("3"),
+		AgentStart:     bind("N"),
+		AgentPrompt:    bind("p"),
+		AgentReview:    bind("r"),
+		AgentInterrupt: bind("ctrl+x"),
+		NextFilter:     bind("s"),
+		EditPR:         bind("g e"),
+		ChangeBase:     bind("g b"),
+		OpenDiff:       bind("g d"),
+		OpenURL:        bind("g u"),
+		CreatePR:       bind("g c"),
+		Actions:        bind("A"),
+		CommitInfo:     bind("K"),
+		PickDown:       bind("down", "ctrl+n"),
+		PickUp:         bind("up", "ctrl+p"),
+		Toggle:         bind("space"),
+		Reply:          bind("r"),
+		React:          bind("+"),
+		Resolve:        bind("x"),
+		NormalMode:     bind("esc"),
+		LeaveInsert:    bind("j"),
+		Insert:         bind("i"),
+		Append:         bind("a"),
+		InsertStart:    bind("I"),
+		AppendEnd:      bind("A"),
+		OpenBelow:      bind("o"),
+		OpenAbove:      bind("O"),
+		CharLeft:       bind("h", "left"),
+		CharRight:      bind("l", "right"),
+		WordNext:       bind("w"),
+		WordPrev:       bind("b"),
+		WordEnd:        bind("e"),
+		BigWordNext:    bind("W"),
+		BigWordPrev:    bind("B"),
+		LineStart:      bind("0"),
+		FirstNonBlank:  bind("^"),
+		LineEnd:        bind("$"),
+		DeleteUnder:    bind("x"),
+		DeleteBefore:   bind("X"),
+		PasteAfter:     bind("p"),
+		PasteBefore:    bind("P"),
+		Undo:           bind("u"),
+		Redo:           bind("ctrl+r"),
+		Visual:         bind("v"),
+		VisualLine:     bind("V"),
 		Ops: operatorKeys{
 			InnerChange:   bind("c i w"),
 			WordChange:    bind("c w"),
@@ -265,10 +247,25 @@ func is(k string, b key.Binding) bool {
 	return b.Enabled() && slices.Contains(b.Keys(), k)
 }
 
+var keyAliases = map[string]string{
+	"sessions-tab":   "agents-tab",
+	"agent-tab":      "review-tab",
+	"pulls-tab":      "pull-request-tab",
+	"session-child":  "agent-start",
+	"session-input":  "agent-prompt",
+	"session-prompt": "agent-prompt",
+	"session-review": "agent-review",
+	"session-stop":   "agent-interrupt",
+}
+
 func (k *keyMap) override(keys map[string][]string) error {
 	bindings := map[string]*key.Binding{}
 	collectBindings(reflect.ValueOf(k).Elem(), "", bindings)
-	for _, name := range slices.Sorted(maps.Keys(keys)) {
+	for _, original := range slices.Sorted(maps.Keys(keys)) {
+		name := original
+		if alias, ok := keyAliases[name]; ok {
+			name = alias
+		}
 		if name == "session-new" {
 			continue
 		}
@@ -276,11 +273,11 @@ func (k *keyMap) override(keys map[string][]string) error {
 		if !ok {
 			return fmt.Errorf("unknown key binding %q", name)
 		}
-		if len(keys[name]) == 0 {
+		if len(keys[original]) == 0 {
 			b.SetEnabled(false)
 			continue
 		}
-		b.SetKeys(keys[name]...)
+		b.SetKeys(keys[original]...)
 	}
 	return nil
 }
@@ -417,16 +414,16 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "change the default agent for comments", keys: []key.Binding{k.Agent}},
 			{desc: "copy unsent comments", keys: []key.Binding{k.Copy}},
 			{desc: "open the file at the cursor in $EDITOR", keys: []key.Binding{k.OpenFile}},
-			{desc: "change the Agent view's local diff base", keys: []key.Binding{k.ChangeBase}},
+			{desc: "change the Review view's local diff base", keys: []key.Binding{k.ChangeBase}},
 			{desc: "edit the reviewed pull request", keys: []key.Binding{k.EditPR}},
 			{desc: "review the branch's pull request", keys: []key.Binding{k.OpenDiff}},
 		}},
 		{"agents", []hint{
-			{desc: "start an agent in the selected worktree", keys: []key.Binding{k.SessionChild}},
-			{desc: "send a prompt to the selected agent", keys: []key.Binding{k.SessionPrompt}},
+			{desc: "start an agent in the selected worktree", keys: []key.Binding{k.AgentStart}},
+			{desc: "send a prompt to the selected agent", keys: []key.Binding{k.AgentPrompt}},
 			{desc: "focus the selected agent's pane", keys: []key.Binding{k.Open}},
-			{desc: "interrupt the selected agent", keys: []key.Binding{k.SessionStop}},
-			{desc: "review the selected agent's worktree", keys: []key.Binding{k.SessionReview}},
+			{desc: "interrupt the selected agent", keys: []key.Binding{k.AgentInterrupt}},
+			{desc: "review the selected agent's worktree", keys: []key.Binding{k.AgentReview}},
 		}},
 		{"pull requests", []hint{
 			{desc: "change the pull request filter", keys: []key.Binding{k.NextFilter}},
@@ -457,9 +454,9 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "cancel", keys: []key.Binding{k.Cancel}},
 		}},
 		{"anywhere", []hint{
-			{desc: "open the Agents tab", keys: []key.Binding{k.SessionsTab}},
-			{desc: "open the Review tab", keys: []key.Binding{k.AgentTab}},
-			{desc: "open the Pull Request tab", keys: []key.Binding{k.PullsTab}},
+			{desc: "open the Agents tab", keys: []key.Binding{k.AgentsTab}},
+			{desc: "open the Review tab", keys: []key.Binding{k.ReviewTab}},
+			{desc: "open the Pull Request tab", keys: []key.Binding{k.PullRequestTab}},
 			{desc: "show this help", keys: []key.Binding{k.Help}},
 			{desc: "quit", keys: []key.Binding{k.Quit}},
 		}},

@@ -110,6 +110,26 @@ func TestTmuxFocusHandlesZoom(t *testing.T) {
 	}
 }
 
+func TestTmuxStartNormalizesAgentAliases(t *testing.T) {
+	for _, tc := range []struct{ id, command string }{
+		{"claude-code", "claude"},
+		{"claude code", "claude"},
+		{"gemini-cli", "gemini"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			log := fakeTmux(t, `if [ "$1" = split-window ]; then printf '%%7'; fi`)
+			_, err := (Tmux{}).Start(context.Background(), review.AgentKind{ID: tc.id, Name: tc.id}, "/repo", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(calls(t, log), "\n")
+			if !strings.HasSuffix(got, " "+tc.command) {
+				t.Fatalf("split command = %q", got)
+			}
+		})
+	}
+}
+
 func TestTmuxReportsMissingInstallation(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := (Tmux{Dir: "/repo"}).Panes(context.Background()); err == nil || !strings.Contains(err.Error(), "tmux is not installed or unavailable in PATH") {

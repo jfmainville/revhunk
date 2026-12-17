@@ -13,7 +13,7 @@ sequenceDiagram
     Host->>GH: gh search prs assignee:@me --state=open
     TUI->>Host: PullRequest(repo, number)
     Host->>GH: gh api graphql (one query for every detail)
-    TUI->>Host: BranchPullRequest() for ge and gd on the Agent tab
+    TUI->>Host: BranchPullRequest() for ge and gd on the Review tab
     Host->>GH: gh pr view --json=url
     TUI->>Host: PullRequest(repo, number) parsed from the URL given to gu
     Host->>GH: gh api graphql

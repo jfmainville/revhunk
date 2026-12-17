@@ -98,7 +98,7 @@ func (m Model) listPanes(send bool) tea.Cmd {
 }
 
 func (m *Model) showAgents() tea.Cmd {
-	m.tab = tabSessions
+	m.tab = tabAgents
 	m.agentManager.generation++
 	m.agentManager.loading, m.agentManager.refreshing = true, false
 	return tea.Batch(m.refreshAgents(), m.listAvailableAgents(), m.agentTick())
@@ -124,7 +124,7 @@ func (m Model) agentTick() tea.Cmd {
 }
 
 func (m *Model) applyAgentList(msg agentListMsg) {
-	if msg.generation != m.agentManager.generation || m.tab != tabSessions {
+	if msg.generation != m.agentManager.generation || m.tab != tabAgents {
 		return
 	}
 	m.agentManager.loading, m.agentManager.refreshing = false, false
@@ -171,7 +171,7 @@ func (m *Model) applyPanes(msg panesMsg) tea.Cmd {
 		m.err = msg.err
 		return nil
 	}
-	if m.tab == tabSessions {
+	if m.tab == tabAgents {
 		m.agentManager.loading = false
 		active := make([]review.AgentPane, 0, len(msg.panes))
 		for _, pane := range msg.panes {
@@ -217,6 +217,13 @@ func (m *Model) applyPanes(msg panesMsg) tea.Cmd {
 	return nil
 }
 
+func agentWorktree(pane review.AgentPane) string {
+	if pane.Worktree != "" {
+		return pane.Worktree
+	}
+	return pane.Directory
+}
+
 func agentStatus(state string) string {
 	state = strings.Join(strings.Fields(ansi.Strip(state)), " ")
 	if state == "" {
@@ -237,9 +244,16 @@ func agentStatus(state string) string {
 	return lipgloss.NewStyle().Background(color).Foreground(colorOnPrimary).Render(" " + ansi.Truncate(state, 11, "…") + " ")
 }
 
+func agentColumnStyle(index int) lipgloss.Style {
+	if index == 1 || index == 2 {
+		return lipgloss.NewStyle().Foreground(colorForeground)
+	}
+	return dimStyle
+}
+
 func (m Model) agentLines() []string {
-	widths := []int{13, 16, 32, 14, 32, 16}
-	minimum := []int{13, 8, 18, 8, 18, 12}
+	widths := []int{13, 32, 16, 14, 40, 16}
+	minimum := []int{13, 18, 8, 8, 18, 12}
 	available := max(m.width-4, 0)
 	total := func() int {
 		n, columns := 0, 0
@@ -256,7 +270,7 @@ func (m Model) agentLines() []string {
 			widths[i]--
 		}
 	}
-	for _, i := range []int{5, 2, 3, 4} {
+	for _, i := range []int{5, 1, 3, 2, 4} {
 		if total() > available {
 			widths[i] = 0
 		}
@@ -271,14 +285,14 @@ func (m Model) agentLines() []string {
 				continue
 			}
 			style := dimStyle
-			if !header && (i == 0 || i == 1) {
-				style = lipgloss.NewStyle()
+			if !header {
+				style = agentColumnStyle(i)
 			}
 			cells = append(cells, cell(value, widths[i], false, style))
 		}
 		return strings.Join(cells, "  ")
 	}
-	lines := []string{"  " + columns([]string{"status", "agent", "description", "worktree", "branch", "model / pane"}, true)}
+	lines := []string{"  " + columns([]string{"status", "description", "agent", "worktree", "branch", "model / pane"}, true)}
 	rows := max((m.panesHeight()-3)/3, 1)
 	first := max(m.agentManager.selected-rows+1, 0)
 	for i := first; i < min(first+rows, len(m.agentManager.panes)); i++ {
@@ -305,7 +319,7 @@ func (m Model) agentLines() []string {
 		if branch == "" {
 			branch = "—"
 		}
-		values := []string{agentStatus(pane.State), ansi.Strip(pane.Name), ansi.Strip(title), ansi.Strip(dir), ansi.Strip(branch), ansi.Strip(detail)}
+		values := []string{agentStatus(pane.State), ansi.Strip(title), ansi.Strip(pane.Name), ansi.Strip(dir), ansi.Strip(branch), ansi.Strip(detail)}
 		lines = append(lines, "", bar+columns(values, false), "")
 	}
 	return lines
@@ -331,7 +345,7 @@ func (m Model) renderAgents() string {
 	if m.modal.open {
 		pane = m.renderModal(pane)
 	}
-	footer := hints([]hint{{desc: "move", keys: []key.Binding{m.keys.Down, m.keys.Up}}, {desc: "prompt", keys: []key.Binding{m.keys.SessionPrompt}}, {desc: "start", keys: []key.Binding{m.keys.SessionChild}}, {desc: "focus", keys: []key.Binding{m.keys.Open}}, {desc: "interrupt", keys: []key.Binding{m.keys.SessionStop}}, {desc: "review", keys: []key.Binding{m.keys.SessionReview}}, {desc: "help", keys: []key.Binding{m.keys.Help}}})
+	footer := hints([]hint{{desc: "move", keys: []key.Binding{m.keys.Down, m.keys.Up}}, {desc: "prompt", keys: []key.Binding{m.keys.AgentPrompt}}, {desc: "start", keys: []key.Binding{m.keys.AgentStart}}, {desc: "focus", keys: []key.Binding{m.keys.Open}}, {desc: "interrupt", keys: []key.Binding{m.keys.AgentInterrupt}}, {desc: "review", keys: []key.Binding{m.keys.AgentReview}}, {desc: "help", keys: []key.Binding{m.keys.Help}}})
 	if m.modal.open {
 		footer = hints(m.modalHints())
 	}
@@ -382,7 +396,7 @@ func (m Model) updateAgentList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.agentManager.selected = min(m.agentManager.selected+1, max(len(m.agentManager.panes)-1, 0))
 	case is(key, k.Up):
 		m.agentManager.selected = max(m.agentManager.selected-1, 0)
-	case is(key, k.SessionChild):
+	case is(key, k.AgentStart):
 		if len(m.agentManager.available) == 0 {
 			m.warning = "no supported agent executables found"
 			return m, nil
@@ -393,13 +407,14 @@ func (m Model) updateAgentList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.modal = modalState{open: true, kind: modalStartAgent, title: "start an agent", drops: []drop{{name: "agent", choices: choices, searchable: true}}}
 		return m, m.modal.setFocus(0)
-	case is(key, k.SessionReview):
+	case is(key, k.AgentReview):
 		if len(m.agentManager.panes) == 0 {
 			m.warning = "select an active agent first"
 			return m, nil
 		}
 		pane := m.agentManager.panes[m.agentManager.selected]
-		if pane.Directory == "" || m.agentManager.openReview == nil {
+		dir := agentWorktree(pane)
+		if dir == "" || m.agentManager.openReview == nil {
 			m.warning = "the agent's worktree is unavailable"
 			return m, nil
 		}
@@ -407,23 +422,23 @@ func (m Model) updateAgentList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			model, err := open(ctx, pane.Directory, base)
+			model, err := open(ctx, dir, base)
 			return agentReviewMsg{model: model, pane: pane, generation: generation, err: err}
 		}
-	case is(key, k.SessionPrompt), is(key, k.Open), is(key, k.SessionStop):
+	case is(key, k.AgentPrompt), is(key, k.Open), is(key, k.AgentInterrupt):
 		if len(m.agentManager.panes) == 0 {
 			m.warning = "select an active agent first"
 			return m, nil
 		}
 		pane := m.agentManager.panes[m.agentManager.selected]
-		if is(key, k.SessionPrompt) {
+		if is(key, k.AgentPrompt) {
 			cmd := m.openModal(modalAgentPrompt, review.PullRequest{})
 			m.modal.panes = []review.AgentPane{pane}
 			m.modal.title = "prompt · " + ansi.Strip(pane.Name)
 			return m, cmd
 		}
 		svc := m.svc
-		interrupt := is(key, k.SessionStop)
+		interrupt := is(key, k.AgentInterrupt)
 		return m, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()

@@ -76,7 +76,7 @@ func TestAgentStatusBadges(t *testing.T) {
 }
 
 func TestAgentColumnsAlignAndFit(t *testing.T) {
-	for _, width := range []int{120, 100, 80, 48, 25} {
+	for _, width := range []int{160, 120, 100, 80, 48, 25} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			m := Model{width: width, height: 30, agentManager: agentManagerState{panes: []review.AgentPane{
 				{ID: "id-1", Name: "Codex", Title: "restore agent dashboard controls", State: "working", Worktree: "/repo/tree-one", Branch: "feature/agent-dashboard", Model: "model-a"},
@@ -94,11 +94,18 @@ func TestAgentColumnsAlignAndFit(t *testing.T) {
 				}
 				return lipgloss.Width(line[:i])
 			}
-			if position(header, "status") >= position(header, "agent") {
+			if position(header, "status") != 2 {
 				t.Fatalf("status must be the first column: %q", header)
 			}
-			if got, want := position(first, "Codex"), position(header, "agent"); got != want {
-				t.Fatalf("agent at %d, header at %d", got, want)
+			if strings.Contains(header, "description") && strings.Contains(header, "agent") {
+				if position(header, "description") >= position(header, "agent") {
+					t.Fatalf("agent must follow description: %q", header)
+				}
+			}
+			if strings.Contains(header, "agent") {
+				if got, want := position(first, "Codex"), position(header, "agent"); got != want {
+					t.Fatalf("agent at %d, header at %d", got, want)
+				}
 			}
 			if got, want := position(first, "working")-1, position(header, "status"); got != want {
 				t.Fatalf("status at %d, header at %d", got, want)
@@ -114,8 +121,11 @@ func TestAgentColumnsAlignAndFit(t *testing.T) {
 			if width >= 100 && !strings.Contains(first, "feature/agent-dashboard") {
 				t.Fatalf("branch was truncated at width %d: %s", width, first)
 			}
-			if width == 120 {
-				for _, pair := range [][2]string{{"restore agent dashboard controls", "description"}, {"tree-one", "worktree"}, {"feature/agent-dashboard", "branch"}, {"model-a", "model / pane"}} {
+			if agentColumnStyle(1).GetForeground() != agentColumnStyle(2).GetForeground() {
+				t.Fatal("description and agent should use the same foreground color")
+			}
+			if width == 160 {
+				for _, pair := range [][2]string{{"restore agent dashboard controls", "description"}, {"Codex", "agent"}, {"tree-one", "worktree"}, {"feature/agent-dashboard", "branch"}, {"model-a", "model / pane"}} {
 					if got, want := position(first, pair[0]), position(header, pair[1]); got != want {
 						t.Errorf("%s at %d, header at %d", pair[0], got, want)
 					}
@@ -126,7 +136,7 @@ func TestAgentColumnsAlignAndFit(t *testing.T) {
 }
 
 func TestAgentDashboardUpdatesStatusBadge(t *testing.T) {
-	m := Model{width: 80, height: 30, tab: tabSessions}
+	m := Model{width: 80, height: 30, tab: tabAgents}
 	m.applyAgentList(agentListMsg{panes: []review.AgentPane{{ID: "p1", Name: "Codex", State: "working"}}})
 	if line := m.agentLines()[2]; !strings.Contains(line, agentStatus("working")) {
 		t.Fatalf("working badge missing from %q", line)
@@ -191,7 +201,7 @@ func TestAgentDashboardStartsAndReviewsSelectedWorktree(t *testing.T) {
 	a := &dashboardAgent{}
 	m := New(review.NewService(sample, &fakeStore{}, a, "feature"), "/repo", "main").WithAgentsTab()
 	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
-	m.agentManager.panes = []review.AgentPane{{ID: "p", Directory: "/other/tree"}}
+	m.agentManager.panes = []review.AgentPane{{ID: "p", Directory: "/other/tree/sub", Worktree: "/other/tree"}}
 	m.agentManager.available = []review.AgentKind{{ID: "codex", Name: "Codex"}}
 	m, _ = press(t, m, "N")
 	m, cmd := press(t, m, "ctrl+s")
@@ -206,7 +216,7 @@ func TestAgentDashboardStartsAndReviewsSelectedWorktree(t *testing.T) {
 	}
 	m, cmd = press(t, m, "r")
 	m = run(t, m, cmd)
-	if reviewed != "/other/tree:main" || m.tab != tabAgent || m.root != "/other/tree" {
+	if reviewed != "/other/tree:main" || m.tab != tabReview || m.root != "/other/tree" {
 		t.Fatalf("review %s tab %d root %s", reviewed, m.tab, m.root)
 	}
 }
@@ -242,13 +252,13 @@ func TestSelectedReviewAgentDoesNotFallBackToAnotherPane(t *testing.T) {
 func TestAgentsTabOpensAndRefreshes(t *testing.T) {
 	m, _ := loaded(t)
 	m, cmd := press(t, m, "1")
-	if m.tab != tabSessions || !m.agentManager.loading || cmd == nil {
+	if m.tab != tabAgents || !m.agentManager.loading || cmd == nil {
 		t.Fatalf("tab %d, loading %v", m.tab, m.agentManager.loading)
 	}
 }
 
 func TestAgentDashboardIgnoresOldRefreshAndKeepsRowsOnError(t *testing.T) {
-	m := Model{tab: tabSessions, agentManager: agentManagerState{generation: 2, panes: []review.AgentPane{{ID: "old"}}}}
+	m := Model{tab: tabAgents, agentManager: agentManagerState{generation: 2, panes: []review.AgentPane{{ID: "old"}}}}
 	m.applyAgentList(agentListMsg{generation: 1, panes: []review.AgentPane{{ID: "stale"}}})
 	m.applyAgentList(agentListMsg{generation: 2, err: errors.New("offline")})
 	if len(m.agentManager.panes) != 1 || m.agentManager.panes[0].ID != "old" || m.err == nil {

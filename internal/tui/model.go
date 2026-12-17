@@ -238,7 +238,7 @@ func (m Model) reviewWidth() int {
 }
 
 func (m *Model) showReview() tea.Cmd {
-	m.tab = tabAgent
+	m.tab = tabReview
 	m.rendered = map[int][]string{}
 	m.relayout()
 	return nil
@@ -247,7 +247,7 @@ func (m *Model) showReview() tea.Cmd {
 func New(svc *review.Service, root, base string) Model {
 	return Model{
 		svc:            svc,
-		tab:            tabAgent,
+		tab:            tabReview,
 		root:           root,
 		base:           base,
 		viewed:         map[string]bool{},
@@ -266,12 +266,12 @@ func New(svc *review.Service, root, base string) Model {
 }
 
 func (m Model) WithAgentsTab() Model {
-	m.tab = tabSessions
+	m.tab = tabAgents
 	return m
 }
 
 func (m Model) WithReviewTab() Model {
-	m.tab = tabAgent
+	m.tab = tabReview
 	return m
 }
 
@@ -358,7 +358,7 @@ func (m Model) statusTick() tea.Cmd {
 }
 
 func (m Model) status() (string, string) {
-	list := m.tab == tabPulls && m.pr.Number == 0
+	list := m.tab == tabPullRequest && m.pr.Number == 0
 	err := m.err
 	if list {
 		err = m.pulls.err
@@ -427,7 +427,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.setFiles(msg.diff)
 		files := m.files
 		cmd := tea.Batch(m.tick(), func() tea.Msg { return colorMsg(parsed{}.parse(files)) }, m.startPulls())
-		if m.tab == tabSessions {
+		if m.tab == tabAgents {
 			cmd = tea.Batch(cmd, m.showAgents())
 		}
 		return m, cmd
@@ -436,7 +436,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rendered = map[int][]string{}
 		return m, nil
 	case tickMsg:
-		if m.blurred || (m.tab == tabPulls && m.pr.Number == 0) {
+		if m.blurred || (m.tab == tabPullRequest && m.pr.Number == 0) {
 			return m, m.tick()
 		}
 		return m, m.poll()
@@ -506,7 +506,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice = "sent prompt to " + msg.name
 			return m, nil
 		}
-		if !m.modal.open && m.tab == tabSessions {
+		if !m.modal.open && m.tab == tabAgents {
 			cmd := m.openModal(modalAgentPrompt, review.PullRequest{})
 			m.modal.panes = []review.AgentPane{msg.pane}
 			m.modal.title = "prompt · " + msg.pane.Name
@@ -519,13 +519,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err, m.notice = msg.err, ""
 		if msg.err == nil {
 			m.notice = "started " + msg.pane.Name
-			if m.tab == tabSessions {
+			if m.tab == tabAgents {
 				return m, m.refreshAgents()
 			}
 		}
 		return m, nil
 	case agentReviewMsg:
-		if m.tab != tabSessions || msg.generation != m.agentManager.generation || len(m.agentManager.panes) == 0 || (m.agentManager.panes[m.agentManager.selected].ID != msg.pane.ID || m.agentManager.panes[m.agentManager.selected].Session != msg.pane.Session) {
+		if m.tab != tabAgents || msg.generation != m.agentManager.generation || len(m.agentManager.panes) == 0 || (m.agentManager.panes[m.agentManager.selected].ID != msg.pane.ID || m.agentManager.panes[m.agentManager.selected].Session != msg.pane.Session) {
 			return m, nil
 		}
 		if msg.err != nil {
@@ -538,11 +538,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		next.width, next.height = m.width, m.height
 		next.agentManager = m.agentManager
 		next.reviewPane = msg.pane
-		next.tab = tabAgent
+		next.tab = tabReview
 		next.relayout()
 		return next, next.Init()
 	case agentTickMsg:
-		if m.tab == tabSessions && uint64(msg) == m.agentManager.generation {
+		if m.tab == tabAgents && uint64(msg) == m.agentManager.generation {
 			return m, tea.Batch(m.refreshAgents(), m.agentTick())
 		}
 		return m, nil
@@ -555,7 +555,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case leftMsg:
 		return m, m.dropLeft(msg.key)
 	case nestedMsg:
-		if _, ok := msg.msg.(tickMsg); ok && m.diff != nil && msg.gen == m.diffGen && m.tab != tabPulls {
+		if _, ok := msg.msg.(tickMsg); ok && m.diff != nil && msg.gen == m.diffGen && m.tab != tabPullRequest {
 			return m, nest(m.diff.tick(), m.diffGen)
 		}
 		if m.diff != nil && msg.gen == m.diffGen {
@@ -573,7 +573,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd.Dir = msg.root
 		return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return editedMsg{path: msg.rel, err: err} })
 	case editedMsg:
-		if m.diff != nil && m.tab == tabPulls {
+		if m.diff != nil && m.tab == tabPullRequest {
 			return m.updateNested(msg)
 		}
 		m.err, m.notice = msg.err, "edited "+msg.path
@@ -598,7 +598,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.editor.area, cmd = m.editor.area.Update(msg)
 			m.editor.record(before, snapshotArea(&m.editor.area), mode)
 			m.fitEditor()
-		case m.diff != nil && m.tab == tabPulls:
+		case m.diff != nil && m.tab == tabPullRequest:
 			return m.updateNested(msg)
 		}
 		return m, cmd
@@ -610,18 +610,18 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseClickMsg, tea.MouseWheelMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
 		if c, ok := msg.(tea.MouseClickMsg); ok && c.Button == tea.MouseLeft && c.Y == 0 && m.pr.Number == 0 && !m.help && !m.modal.open && !m.editing {
 			switch tabAt(c.X, tabNames, 1) {
-			case tabSessions:
+			case tabAgents:
 				return m, m.showAgents()
-			case tabAgent:
+			case tabReview:
 				return m, m.showReview()
-			case tabPulls:
+			case tabPullRequest:
 				return m, m.showPulls()
 			}
 		}
-		if m.tab == tabPulls && m.pr.Number == 0 {
+		if m.tab == tabPullRequest && m.pr.Number == 0 {
 			return m.pullsMouse(msg)
 		}
-		if m.tab == tabSessions {
+		if m.tab == tabAgents {
 			return m.agentsMouse(msg)
 		}
 	}
@@ -660,20 +660,20 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateSearch(msg)
 		}
 		key, d := msg.String(), m.diff
-		if m.pr.Number == 0 && !m.help && m.prefix == "" && (d == nil || m.tab != tabPulls || (!d.typing() && !d.help && d.prefix == "")) {
+		if m.pr.Number == 0 && !m.help && m.prefix == "" && (d == nil || m.tab != tabPullRequest || (!d.typing() && !d.help && d.prefix == "")) {
 			switch {
-			case is(key, m.keys.SessionsTab):
+			case is(key, m.keys.AgentsTab):
 				return m, m.showAgents()
-			case is(key, m.keys.AgentTab):
+			case is(key, m.keys.ReviewTab):
 				return m, m.showReview()
-			case is(key, m.keys.PullsTab):
+			case is(key, m.keys.PullRequestTab):
 				return m, m.showPulls()
 			}
 		}
-		if m.tab == tabPulls && m.pr.Number == 0 {
+		if m.tab == tabPullRequest && m.pr.Number == 0 {
 			return m.updatePullsKey(msg)
 		}
-		if m.tab == tabSessions {
+		if m.tab == tabAgents {
 			return m.updateAgentList(msg)
 		}
 		return m.updateKey(msg)
@@ -892,7 +892,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.prefix != "" {
 		seq := m.prefix + " " + key
 		m.prefix = ""
-		if m.tab == tabAgent && seq == "g b" {
+		if m.tab == tabReview && seq == "g b" {
 			return m, m.changeLocalBase()
 		}
 		switch {
@@ -922,7 +922,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.listPanes(false)
 		case is(seq, k.ChangeBase) && m.pr.Number > 0:
 			return m, m.changeBase(m.pr)
-		case is(seq, k.ChangeBase) && m.tab == tabAgent:
+		case is(seq, k.ChangeBase) && m.tab == tabReview:
 			return m, m.changeLocalBase()
 		case is(seq, k.EditPR) && m.pr.Number > 0:
 			return m, m.openModal(modalEdit, m.pr)
@@ -964,7 +964,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cycleFocus(-1)
 	case is(key, k.Edit):
 		return m, m.editComment()
-	case is(key, k.Comments) && m.tab == tabAgent:
+	case is(key, k.Comments) && m.tab == tabReview:
 		m.showList = !m.showList
 		m.focus = focusComments
 		if !m.showList {
@@ -2220,7 +2220,7 @@ func (m Model) panesHeight() int {
 }
 
 func (m Model) listHeight() int {
-	if !m.showList || m.tab != tabAgent {
+	if !m.showList || m.tab != tabReview {
 		return 0
 	}
 	return min(max(len(m.comments), 1), 8, max(m.height/3-2, 1)) + 2
@@ -2285,13 +2285,13 @@ func (m Model) render() string {
 	if m.width == 0 {
 		return ""
 	}
-	if m.tab == tabPulls && m.pr.Number == 0 {
+	if m.tab == tabPullRequest && m.pr.Number == 0 {
 		if m.diff != nil {
 			return m.diff.render()
 		}
 		return m.renderPulls()
 	}
-	if m.tab == tabSessions {
+	if m.tab == tabAgents {
 		return m.renderAgents()
 	}
 	var panes string

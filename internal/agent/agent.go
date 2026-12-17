@@ -107,17 +107,21 @@ func (a Agent) Prompt(ctx context.Context, pane review.AgentPane, text string) (
 	return pane.Name, err
 }
 
+func commandName(id string) string {
+	switch id {
+	case "claude-code", "claude code":
+		return "claude"
+	case "gemini-cli":
+		return "gemini"
+	default:
+		return id
+	}
+}
+
 func installed(names map[string]string) []review.AgentKind {
 	var kinds []review.AgentKind
 	for id, name := range names {
-		command := id
-		switch id {
-		case "claude-code", "claude code":
-			command = "claude"
-		case "gemini-cli":
-			command = "gemini"
-		}
-		if _, err := exec.LookPath(command); err == nil {
+		if _, err := exec.LookPath(commandName(id)); err == nil {
 			kinds = append(kinds, review.AgentKind{ID: id, Name: name})
 		}
 	}
