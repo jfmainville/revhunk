@@ -159,8 +159,35 @@ if [ "$1" = start-agent ]; then printf 'new'; fi`)
 	if err != nil || pane.ID != "new" {
 		t.Fatalf("Start = %+v, %v", pane, err)
 	}
-	if got := strings.Join(calls(t, log), "\n"); got != "list-workspaces --json\nstart-agent codex --cwd /repo --print-id --workspace 2" {
+	if got := strings.Join(calls(t, log), "\n"); got != "list-workspaces --json\nstart-agent codex --cwd /repo --print-id --workspace 2\nwait-for agent-state -w new --until idle,done" {
 		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestTuiosStartTabWaitsBeforePrompt(t *testing.T) {
+	log := fakeTuios(t, `if [ "$1" = list-workspaces ]; then printf '%s' '{"workspaces":[{"workspace":1,"window_count":1,"current":true},{"workspace":2,"window_count":0}]}'; fi
+if [ "$1" = start-agent ]; then printf 'new'; fi`)
+	pane, err := (Tuios{Placement: "tab"}).Start(context.Background(), review.AgentKind{ID: "codex", Name: "Codex"}, "/repo", "fix it")
+	if err != nil || pane.ID != "new" {
+		t.Fatalf("Start = %+v, %v", pane, err)
+	}
+	got := strings.Join(calls(t, log), "\n")
+	want := "list-workspaces --json\nstart-agent codex --cwd /repo --print-id --workspace 2\nwait-for agent-state -w new --until idle,done\nqueue -w new fix it"
+	if got != want {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+}
+
+func TestTuiosStartTabDoesNotPromptBeforeReady(t *testing.T) {
+	log := fakeTuios(t, `if [ "$1" = list-workspaces ]; then printf '%s' '{"workspaces":[{"workspace":1,"window_count":1,"current":true},{"workspace":2,"window_count":0}]}'; fi
+if [ "$1" = start-agent ]; then printf 'new'; fi
+if [ "$1" = wait-for ]; then echo denied; exit 1; fi`)
+	_, err := (Tuios{Placement: "tab"}).Start(context.Background(), review.AgentKind{ID: "codex", Name: "Codex"}, "/repo", "fix it")
+	if err == nil || !strings.Contains(err.Error(), "started but is not ready") {
+		t.Fatalf("error = %v", err)
+	}
+	if got := strings.Join(calls(t, log), "\n"); strings.Contains(got, "queue") {
+		t.Fatalf("prompt queued before readiness: %q", got)
 	}
 }
 

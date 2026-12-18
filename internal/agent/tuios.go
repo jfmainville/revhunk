@@ -105,10 +105,8 @@ func (t Tuios) Start(ctx context.Context, kind review.AgentKind, dir, text strin
 		return review.AgentPane{Name: kind.Name}, fmt.Errorf("tuios returned no pane ID")
 	}
 	pane := review.AgentPane{ID: id, Name: kind.Name, Directory: dir}
-	if t.Placement != "tab" {
-		if _, err := tuiosRun(ctx, "wait-for", "agent-state", "-w", id, "--until", "idle,done"); err != nil {
-			return pane, fmt.Errorf("agent %s started but is not ready: %w", id, err)
-		}
+	if _, err := tuiosRun(ctx, "wait-for", "agent-state", "-w", id, "--until", "idle,done"); err != nil {
+		return pane, fmt.Errorf("agent %s started but is not ready: %w", id, err)
 	}
 	if text != "" {
 		if _, err := t.Prompt(ctx, pane, text); err != nil {
