@@ -108,7 +108,7 @@ func (t Tmux) Panes(ctx context.Context) ([]review.AgentPane, error) {
 			panes = append(panes, review.AgentPane{ID: fields[0], Name: name, Directory: fields[1], Worktree: tree.dir, Branch: tree.branch, Title: fields[3]})
 		}
 	}
-	return panes, nil
+	return review.DeduplicateAgentPanes(panes), nil
 }
 
 func tmuxRun(ctx context.Context, args ...string) ([]byte, error) {

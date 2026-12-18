@@ -151,7 +151,7 @@ func (t Tuios) Panes(ctx context.Context) ([]review.AgentPane, error) {
 			panes = append(panes, review.AgentPane{ID: ag.WindowID, Name: name, Directory: ag.Cwd, Worktree: tree.dir, Session: ag.Session, Branch: tree.branch, Title: ag.Name, State: ag.State, Model: model})
 		}
 	}
-	return panes, nil
+	return review.DeduplicateAgentPanes(panes), nil
 }
 
 func tuiosRun(ctx context.Context, args ...string) ([]byte, error) {

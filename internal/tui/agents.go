@@ -136,7 +136,33 @@ func (m *Model) applyAgentList(msg agentListMsg) {
 	if m.agentManager.selected < len(m.agentManager.panes) {
 		selected = m.agentManager.panes[m.agentManager.selected].ID
 	}
-	m.agentManager.panes = slices.DeleteFunc(slices.Clone(msg.panes), func(p review.AgentPane) bool { return p.ID == "" })
+	incoming := review.DeduplicateAgentPanes(msg.panes)
+	previous := m.agentManager.panes
+	merged := make([]review.AgentPane, 0, len(incoming)+len(previous))
+	for _, pane := range incoming {
+		if i := slices.IndexFunc(previous, func(old review.AgentPane) bool {
+			return old.ID == pane.ID && old.Session == pane.Session
+		}); i >= 0 {
+			if pane.Title == "" {
+				pane.Title = previous[i].Title
+			}
+			if pane.State == "" {
+				pane.State = previous[i].State
+			}
+			if pane.Model == "" {
+				pane.Model = previous[i].Model
+			}
+		}
+		merged = append(merged, pane)
+	}
+	for _, pane := range previous {
+		if !slices.ContainsFunc(incoming, func(current review.AgentPane) bool {
+			return current.ID == pane.ID && current.Session == pane.Session
+		}) {
+			merged = append(merged, pane)
+		}
+	}
+	m.agentManager.panes = review.DeduplicateAgentPanes(merged)
 	if i := slices.IndexFunc(m.agentManager.panes, func(p review.AgentPane) bool { return p.ID == selected }); i >= 0 {
 		m.agentManager.selected = i
 	} else {

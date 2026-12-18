@@ -31,6 +31,15 @@ func TestTmuxPanesListsRecognizedAgentsInRepoExceptSelf(t *testing.T) {
 	}
 }
 
+func TestTmuxPanesDeduplicatesSamePane(t *testing.T) {
+	fakeTmux(t, `if [ "$1" = list-panes ]; then printf '%b' '%1\t/repo\topencode\topencode\n%1\t/repo\tcodex\tCodex'; fi`)
+
+	panes, err := (Tmux{Dir: "/repo"}).Panes(context.Background())
+	if err != nil || len(panes) != 1 || panes[0].Name != "Codex" {
+		t.Fatalf("Panes = %+v, %v", panes, err)
+	}
+}
+
 func TestTmuxPromptPastesLiteralTextThenEnter(t *testing.T) {
 	log := fakeTmux(t, "")
 	t.Setenv("TMUX_PANE", "%0")

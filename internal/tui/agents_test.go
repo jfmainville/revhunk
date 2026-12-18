@@ -14,11 +14,11 @@ import (
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
-func TestApplyPanes_removesClearedSession(t *testing.T) {
+func TestApplyPanes_removesPaneWithoutID(t *testing.T) {
 	m := Model{agentManager: agentManagerState{panes: []review.AgentPane{{ID: "old", Name: "Claude Code"}}}}
-	m.applyPanes(panesMsg{panes: nil})
+	m.applyPanes(panesMsg{panes: []review.AgentPane{{Name: "opencode"}}})
 	if len(m.agentManager.panes) != 0 {
-		t.Fatalf("cleared session remained active: %+v", m.agentManager.panes)
+		t.Fatalf("pane without an active ID remained: %+v", m.agentManager.panes)
 	}
 }
 
@@ -175,6 +175,26 @@ func TestAgentDashboardSelectsPromptsAndFocuses(t *testing.T) {
 	m = run(t, m, cmd)
 	if len(a.prompts) != 1 || a.prompts[0] != "hello agent" || a.sent[0].ID != "two" || !strings.Contains(m.notice, "Codex") {
 		t.Fatalf("prompt = %q, sent = %+v, notice = %s", a.prompts, a.sent, m.notice)
+	}
+}
+
+func TestAgentDashboardDeduplicatesAndPreservesClearedSession(t *testing.T) {
+	m := Model{tab: tabAgents, agentManager: agentManagerState{generation: 1, panes: []review.AgentPane{{ID: "p1", Session: "session-one", Name: "opencode", State: "idle", Title: "OpenCode"}}}}
+	m.applyAgentList(agentListMsg{generation: 1, panes: []review.AgentPane{
+		{ID: "p1", Session: "session-one", Name: "opencode"},
+		{ID: "p1", Session: "session-one", Name: "opencode", State: "working"},
+	}})
+	if len(m.agentManager.panes) != 1 {
+		t.Fatalf("duplicate pane count = %d, want 1", len(m.agentManager.panes))
+	}
+	pane := m.agentManager.panes[0]
+	if pane.Title != "OpenCode" || pane.State != "working" {
+		t.Fatalf("cleared session metadata = %+v", pane)
+	}
+
+	m.applyAgentList(agentListMsg{generation: 1, panes: nil})
+	if len(m.agentManager.panes) != 1 || m.agentManager.panes[0].ID != "p1" {
+		t.Fatalf("cleared session removed live pane: %+v", m.agentManager.panes)
 	}
 }
 

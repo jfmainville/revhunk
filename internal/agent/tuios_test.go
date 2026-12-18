@@ -41,6 +41,16 @@ func TestTuiosPanesListsKnownAgentsInRepoExceptSelf(t *testing.T) {
 	}
 }
 
+func TestTuiosPanesDeduplicatesSameWindowAndSession(t *testing.T) {
+	fakeTuios(t, tuiosListing(`{"harness_id":"opencode","cwd":"/repo","window_id":"w4","session":"one","state":"working"},
+{"harness_id":"opencode","cwd":"/repo","window_id":"w4","session":"one","state":"idle"}`))
+
+	panes, err := (Tuios{Dir: "/repo"}).Panes(context.Background())
+	if err != nil || len(panes) != 1 || panes[0].State != "idle" {
+		t.Fatalf("Panes = %+v, %v", panes, err)
+	}
+}
+
 func TestTuiosPanesReportsListErrors(t *testing.T) {
 	fakeTuios(t, "printf 'not json'")
 	if _, err := (Tuios{Dir: "/repo"}).Panes(context.Background()); err == nil || !strings.Contains(err.Error(), "read tuios agents") {

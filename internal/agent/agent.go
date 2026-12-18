@@ -215,7 +215,7 @@ func (a Agent) Panes(ctx context.Context) ([]review.AgentPane, error) {
 			panes = append(panes, review.AgentPane{ID: ag.PaneID, Name: name, Directory: ag.Cwd, Worktree: tree.dir, Branch: tree.branch, Title: ag.Name, State: ag.State})
 		}
 	}
-	return panes, nil
+	return review.DeduplicateAgentPanes(panes), nil
 }
 
 func (a Agent) start(ctx context.Context, kind string) (string, error) {
