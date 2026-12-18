@@ -79,7 +79,7 @@ func TestAgentColumnsAlignAndFit(t *testing.T) {
 	for _, width := range []int{160, 120, 100, 80, 48, 25} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			m := Model{width: width, height: 30, agentManager: agentManagerState{panes: []review.AgentPane{
-				{ID: "id-1", Name: "Codex", Title: "restore agent dashboard controls", State: "working", Worktree: "/repo/tree-one", Branch: "feature/agent-dashboard", Model: "model-a"},
+				{ID: "id-1", Name: "Codex", Title: "restore agent dashboard controls and improve layout", State: "working", Worktree: "/repo/tree-one", Branch: "feature/agent-dashboard", Model: "model-a"},
 				{ID: "id-2", Name: "Claude Code", Title: "second task", State: "needs_input", Worktree: "/repo/second", Branch: "beta", Model: "model-b"},
 			}}}
 			lines := m.agentLines()
@@ -121,6 +121,12 @@ func TestAgentColumnsAlignAndFit(t *testing.T) {
 			if width >= 100 && !strings.Contains(first, "feature/agent-dashboard") {
 				t.Fatalf("branch was truncated at width %d: %s", width, first)
 			}
+			if width == 160 && !strings.Contains(first, "restore agent dashboard controls and improve") {
+				t.Fatalf("description was truncated too early: %s", first)
+			}
+			if width == 120 && !strings.Contains(first, "restore agent dashboard controls") {
+				t.Fatalf("description was truncated too early: %s", first)
+			}
 			if agentColumnStyle(1).GetForeground() != agentColumnStyle(2).GetForeground() {
 				t.Fatal("description and agent should use the same foreground color")
 			}
@@ -151,7 +157,7 @@ func TestAgentDashboardSelectsPromptsAndFocuses(t *testing.T) {
 	a := &dashboardAgent{}
 	m := New(review.NewService(sample, &fakeStore{}, a, "feature"), "/repo", "main").WithAgentsTab()
 	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
-	m = update(t, m, agentListMsg{panes: []review.AgentPane{{ID: "one", Name: "Claude Code", State: "working", Directory: "/repo"}, {ID: "two", Name: "Codex", State: "idle", Directory: "/repo/sub", Model: "o5"}}})
+	m = update(t, m, agentListMsg{panes: []review.AgentPane{{ID: "one", Name: "Claude Code", State: "working", Directory: "/repo"}, {ID: "two", Name: "Codex", State: "done", Directory: "/repo/sub", Model: "o5"}}})
 	if out := screen(m); !strings.Contains(out, "working") || !strings.Contains(out, "Codex") || !strings.Contains(out, "o5") || !strings.Contains(out, "Agents") {
 		t.Fatalf("dashboard missing rows: %s", out)
 	}
@@ -178,7 +184,7 @@ func TestAgentDashboardSelectsPromptsAndFocuses(t *testing.T) {
 	}
 }
 
-func TestAgentDashboardDeduplicatesAndPreservesClearedSession(t *testing.T) {
+func TestAgentDashboardDeduplicatesAndRemovesInactivePanes(t *testing.T) {
 	m := Model{tab: tabAgents, agentManager: agentManagerState{generation: 1, panes: []review.AgentPane{{ID: "p1", Session: "session-one", Name: "opencode", State: "idle", Title: "OpenCode"}}}}
 	m.applyAgentList(agentListMsg{generation: 1, panes: []review.AgentPane{
 		{ID: "p1", Session: "session-one", Name: "opencode"},
@@ -192,9 +198,24 @@ func TestAgentDashboardDeduplicatesAndPreservesClearedSession(t *testing.T) {
 		t.Fatalf("cleared session metadata = %+v", pane)
 	}
 
+	m.applyAgentList(agentListMsg{generation: 1, panes: []review.AgentPane{{ID: "p2", Session: "session-one", Name: "Codex", State: "done"}}})
+	if len(m.agentManager.panes) != 1 || m.agentManager.panes[0].ID != "p2" || m.agentManager.panes[0].State != "done" {
+		t.Fatalf("inactive pane retained or done agent removed: %+v", m.agentManager.panes)
+	}
 	m.applyAgentList(agentListMsg{generation: 1, panes: nil})
-	if len(m.agentManager.panes) != 1 || m.agentManager.panes[0].ID != "p1" {
-		t.Fatalf("cleared session removed live pane: %+v", m.agentManager.panes)
+	if len(m.agentManager.panes) != 0 {
+		t.Fatalf("inactive pane retained: %+v", m.agentManager.panes)
+	}
+}
+
+func TestAgentDashboardPreservesSelectionAcrossSessions(t *testing.T) {
+	m := Model{tab: tabAgents, agentManager: agentManagerState{
+		panes:    []review.AgentPane{{ID: "shared", Session: "one"}, {ID: "shared", Session: "two"}},
+		selected: 1,
+	}}
+	m.applyAgentList(agentListMsg{panes: []review.AgentPane{{ID: "shared", Session: "two"}, {ID: "shared", Session: "one"}}})
+	if m.agentManager.selected != 0 || m.agentManager.panes[0].Session != "two" {
+		t.Fatalf("selection = %d, panes = %+v", m.agentManager.selected, m.agentManager.panes)
 	}
 }
 

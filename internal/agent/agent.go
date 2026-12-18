@@ -13,22 +13,21 @@ import (
 	"github.com/jfmainville/revhunk/internal/review"
 )
 
-var multiplexers = []struct {
-	env string
-	new func(dir string) review.Agent
-}{
-	{"TUIOS_PANE_ID", func(dir string) review.Agent { return Tuios{Dir: dir} }},
-	{"HERDR_PANE_ID", func(dir string) review.Agent { return Agent{Dir: dir} }},
-	{"TMUX_PANE", func(dir string) review.Agent { return Tmux{Dir: dir} }},
+func New(dir string) review.Agent {
+	return NewWithPlacement(dir, "below")
 }
 
-func New(dir string) review.Agent {
-	for _, m := range multiplexers {
-		if os.Getenv(m.env) != "" {
-			return m.new(dir)
-		}
+func NewWithPlacement(dir, placement string) review.Agent {
+	switch {
+	case os.Getenv("TUIOS_PANE_ID") != "":
+		return Tuios{Dir: dir, Placement: placement}
+	case os.Getenv("HERDR_PANE_ID") != "":
+		return Agent{Dir: dir, Placement: placement}
+	case os.Getenv("TMUX_PANE") != "":
+		return Tmux{Dir: dir, Placement: placement}
+	default:
+		return noMultiplexer{}
 	}
-	return noMultiplexer{}
 }
 
 type noMultiplexer struct{}
@@ -87,7 +86,8 @@ func inWorktrees(cwd string, trees []worktree) (worktree, bool) {
 }
 
 type Agent struct {
-	Dir string
+	Dir       string
+	Placement string
 }
 
 var names = map[string]string{
@@ -219,7 +219,17 @@ func (a Agent) Panes(ctx context.Context) ([]review.AgentPane, error) {
 }
 
 func (a Agent) start(ctx context.Context, kind string) (string, error) {
-	out, err := run(ctx, "pane", "split", "--current", "--direction", "right", "--cwd", a.Dir, "--no-focus")
+	args := []string{"pane", "split", "--current", "--direction", "down", "--cwd", a.Dir, "--no-focus"}
+	switch a.Placement {
+	case "right", "left":
+		args[4] = "right"
+	case "tab":
+		args = []string{"tab", "create", "--cwd", a.Dir, "--no-focus"}
+		if workspace := os.Getenv("HERDR_WORKSPACE_ID"); workspace != "" {
+			args = append(args, "--workspace", workspace)
+		}
+	}
+	out, err := run(ctx, args...)
 	if err != nil {
 		return "", err
 	}
@@ -228,12 +238,26 @@ func (a Agent) start(ctx context.Context, kind string) (string, error) {
 			Pane struct {
 				PaneID string `json:"pane_id"`
 			} `json:"pane"`
+			RootPane struct {
+				PaneID string `json:"pane_id"`
+			} `json:"root_pane"`
 		} `json:"result"`
 	}
-	if json.Unmarshal(out, &split) != nil || split.Result.Pane.PaneID == "" {
-		return "", errors.New("herdr pane split returned no pane")
+	if err := json.Unmarshal(out, &split); err != nil {
+		return "", fmt.Errorf("read herdr new pane: %w", err)
 	}
 	pane := split.Result.Pane.PaneID
+	if a.Placement == "tab" {
+		pane = split.Result.RootPane.PaneID
+	}
+	if pane == "" {
+		return "", errors.New("herdr returned no pane")
+	}
+	if a.Placement == "left" || a.Placement == "above" {
+		if _, err := run(ctx, "pane", "swap", "--source-pane", pane, "--target-pane", os.Getenv("HERDR_PANE_ID")); err != nil {
+			return "", fmt.Errorf("place new herdr pane %s: %w", pane, err)
+		}
+	}
 	_, err = run(ctx, "agent", "start", "revhunk-"+strings.ReplaceAll(pane, ":", "-"), "--kind", kind, "--pane", pane)
 	return pane, err
 }

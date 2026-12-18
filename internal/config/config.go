@@ -15,11 +15,12 @@ import (
 )
 
 type Config struct {
-	Base   string              `toml:"base"`
-	Leader string              `toml:"leader"`
-	Theme  string              `toml:"theme"`
-	Agent  string              `toml:"agent"`
-	Keys   map[string][]string `toml:"keys"`
+	Base           string              `toml:"base"`
+	Leader         string              `toml:"leader"`
+	Theme          string              `toml:"theme"`
+	Agent          string              `toml:"agent"`
+	AgentPlacement string              `toml:"agent-placement"`
+	Keys           map[string][]string `toml:"keys"`
 }
 
 func Path() (string, error) {
@@ -35,7 +36,7 @@ func Path() (string, error) {
 }
 
 func Load(path string) (Config, error) {
-	cfg := Config{Leader: "space", Theme: "catppuccin"}
+	cfg := Config{Leader: "space", Theme: "catppuccin", AgentPlacement: "below"}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return cfg, nil
@@ -55,6 +56,9 @@ func Load(path string) (Config, error) {
 	}
 	if strings.TrimSpace(cfg.Leader) == "" {
 		return cfg, fmt.Errorf("%s: leader must not be empty", path)
+	}
+	if !slices.Contains([]string{"below", "above", "right", "left", "tab"}, cfg.AgentPlacement) {
+		return cfg, fmt.Errorf("%s: agent-placement must be below, above, right, left, or tab", path)
 	}
 	for name, keys := range cfg.Keys {
 		if slices.Contains(keys, "") {

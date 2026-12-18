@@ -75,6 +75,20 @@ func TestTuiosPromptQueuesToThePane(t *testing.T) {
 	}
 }
 
+func TestTuiosPromptQueuesToDoneAgent(t *testing.T) {
+	log := fakeTuios(t, tuiosListing(`{"harness_id":"opencode","cwd":"/repo","window_id":"w4","session":"other","state":"done"}`))
+	panes, err := (Tuios{Dir: "/repo"}).Panes(context.Background())
+	if err != nil || len(panes) != 1 || panes[0].State != "done" {
+		t.Fatalf("Panes = %+v, %v", panes, err)
+	}
+	if _, err := tuiosPrompt(t, panes[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(calls(t, log), "\n"); !strings.Contains(got, "queue -w w4 -s other fix it") {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
 func TestTuiosPromptReportsQueueErrors(t *testing.T) {
 	fakeTuios(t, "echo pane_gone; exit 1")
 	if name, err := tuiosPrompt(t, review.AgentPane{ID: "w1", Name: "Claude Code"}); name != "Claude Code" || err == nil || !strings.Contains(err.Error(), "tuios queue") || !strings.Contains(err.Error(), "pane_gone") {
@@ -83,22 +97,99 @@ func TestTuiosPromptReportsQueueErrors(t *testing.T) {
 }
 
 func TestTuiosPromptStartsClaudeWithoutPane(t *testing.T) {
-	log := fakeTuios(t, `if [ "$1" = start-agent ]; then printf 'w6'; fi`)
+	log := fakeTuios(t, `if [ "$1" = split-window ]; then printf '{"window_id":"w6"}'; fi`)
+	t.Setenv("TUIOS_PANE_ID", "self")
 
 	name, err := tuiosPrompt(t, review.AgentPane{})
 
 	if err != nil || name != "Claude Code" {
 		t.Fatalf("Prompt = %q, %v", name, err)
 	}
-	if got := calls(t, log); strings.Contains(strings.Join(got, "\n"), "start-agent claude --cwd /repo --print-id --prompt fix it") == false {
+	if got := strings.Join(calls(t, log), "\n"); got != "split-window down -w self --cwd /repo --no-focus --json -- claude\nwait-for agent-state -w w6 --until idle,done\nqueue -w w6 fix it" {
 		t.Fatalf("calls = %q", got)
 	}
 }
 
 func TestTuiosPromptReportsStartErrors(t *testing.T) {
 	fakeTuios(t, "echo not_ready; exit 1")
+	t.Setenv("TUIOS_PANE_ID", "self")
 	if name, err := tuiosPrompt(t, review.AgentPane{}); name != "Claude Code" || err == nil || !strings.Contains(err.Error(), "not_ready") {
 		t.Fatalf("Prompt = %q, %v", name, err)
+	}
+}
+
+func TestTuiosStartPlacement(t *testing.T) {
+	for _, tc := range []struct{ placement, want string }{
+		{"", "down"}, {"below", "down"}, {"above", "up"}, {"left", "left"}, {"right", "right"},
+	} {
+		t.Run(tc.placement, func(t *testing.T) {
+			log := fakeTuios(t, `if [ "$1" = split-window ]; then printf '{"window_id":"new"}'; fi`)
+			t.Setenv("TUIOS_PANE_ID", "self")
+			pane, err := (Tuios{Placement: tc.placement}).Start(context.Background(), review.AgentKind{ID: "codex", Name: "Codex"}, "/repo", "")
+			if err != nil || pane.ID != "new" {
+				t.Fatalf("Start = %+v, %v", pane, err)
+			}
+			want := "split-window " + tc.want + " -w self --cwd /repo --no-focus --json -- codex\nwait-for agent-state -w new --until idle,done"
+			if got := strings.Join(calls(t, log), "\n"); got != want {
+				t.Fatalf("calls = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestTuiosStartUsesExecutableFromCallerPath(t *testing.T) {
+	log := fakeTuios(t, `if [ "$1" = split-window ]; then printf '{"window_id":"new"}'; fi`)
+	command := filepath.Join(filepath.Dir(log), "codex")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TUIOS_PANE_ID", "self")
+	if _, err := (Tuios{}).Start(context.Background(), review.AgentKind{ID: "codex"}, "/repo", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(calls(t, log), "\n"); !strings.Contains(got, "-- "+command+"\n") {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestTuiosStartTab(t *testing.T) {
+	log := fakeTuios(t, `if [ "$1" = list-workspaces ]; then printf '%s' '{"workspaces":[{"workspace":1,"window_count":1,"current":true},{"workspace":2,"window_count":0}]}'; fi
+if [ "$1" = start-agent ]; then printf 'new'; fi`)
+	pane, err := (Tuios{Placement: "tab"}).Start(context.Background(), review.AgentKind{ID: "codex"}, "/repo", "")
+	if err != nil || pane.ID != "new" {
+		t.Fatalf("Start = %+v, %v", pane, err)
+	}
+	if got := strings.Join(calls(t, log), "\n"); got != "list-workspaces --json\nstart-agent codex --cwd /repo --print-id --workspace 2" {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestTuiosStartPlacementErrors(t *testing.T) {
+	for _, tc := range []struct{ name, placement, body, want string }{
+		{"list error", "tab", `echo failed; exit 1`, "failed"},
+		{"invalid list", "tab", `echo invalid`, "read tuios workspaces"},
+		{"no empty workspace", "tab", `echo '{"workspaces":[{"workspace":1,"window_count":1}]}'`, "no empty tuios workspace"},
+		{"split fails", "below", `echo denied; exit 1`, "denied"},
+		{"invalid split", "below", `echo invalid`, "read tuios split result"},
+		{"missing ID", "below", `echo '{}'`, "returned no pane ID"},
+		{"not ready", "below", `if [ "$1" = split-window ]; then printf '{"window_id":"new"}'; else echo denied; exit 1; fi`, "started but is not ready"},
+		{"queue fails", "below", `if [ "$1" = split-window ]; then printf '{"window_id":"new"}'; elif [ "$1" = queue ]; then echo denied; exit 1; fi`, "started but prompt failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := fakeTuios(t, tc.body)
+			t.Setenv("TUIOS_PANE_ID", "self")
+			_, err := (Tuios{Placement: tc.placement}).Start(context.Background(), review.AgentKind{ID: "codex"}, "/repo", "hello")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if tc.name == "not ready" && strings.Contains(strings.Join(calls(t, log), "\n"), "queue ") {
+				t.Fatal("prompt queued before agent was ready")
+			}
+		})
+	}
+	t.Setenv("TUIOS_PANE_ID", "")
+	if _, err := (Tuios{}).Start(context.Background(), review.AgentKind{}, "/repo", ""); err == nil || !strings.Contains(err.Error(), "TUIOS_PANE_ID") {
+		t.Fatalf("missing pane error = %v", err)
 	}
 }
 
@@ -107,11 +198,11 @@ func TestNewSelectsMultiplexerFromPaneEnvironment(t *testing.T) {
 		tuios, herdr, tmux string
 		want               review.Agent
 	}{
-		"tuios pane":     {tuios: "w1", want: Tuios{Dir: "/repo"}},
-		"herdr pane":     {herdr: "p1", want: Agent{Dir: "/repo"}},
-		"tmux pane":      {tmux: "%1", want: Tmux{Dir: "/repo"}},
-		"both panes":     {tuios: "w1", herdr: "p1", tmux: "%1", want: Tuios{Dir: "/repo"}},
-		"herdr and tmux": {herdr: "p1", tmux: "%1", want: Agent{Dir: "/repo"}},
+		"tuios pane":     {tuios: "w1", want: Tuios{Dir: "/repo", Placement: "below"}},
+		"herdr pane":     {herdr: "p1", want: Agent{Dir: "/repo", Placement: "below"}},
+		"tmux pane":      {tmux: "%1", want: Tmux{Dir: "/repo", Placement: "below"}},
+		"both panes":     {tuios: "w1", herdr: "p1", tmux: "%1", want: Tuios{Dir: "/repo", Placement: "below"}},
+		"herdr and tmux": {herdr: "p1", tmux: "%1", want: Agent{Dir: "/repo", Placement: "below"}},
 		"no pane":        {want: noMultiplexer{}},
 	}
 	for name, tc := range cases {
@@ -123,6 +214,13 @@ func TestNewSelectsMultiplexerFromPaneEnvironment(t *testing.T) {
 				t.Fatalf("New = %#v, want %#v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestNewWithPlacementPassesSetting(t *testing.T) {
+	t.Setenv("TUIOS_PANE_ID", "self")
+	if got := NewWithPlacement("/repo", "above"); got != (Tuios{Dir: "/repo", Placement: "above"}) {
+		t.Fatalf("NewWithPlacement = %#v", got)
 	}
 }
 

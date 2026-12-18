@@ -42,7 +42,7 @@ func TestLoadMissingFileGivesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.Leader != "space" || cfg.Theme != "catppuccin" || cfg.Base != "" || cfg.Keys != nil {
+	if cfg.Leader != "space" || cfg.Theme != "catppuccin" || cfg.AgentPlacement != "below" || cfg.Base != "" || cfg.Keys != nil {
 		t.Fatalf("Load() = %+v, want defaults", cfg)
 	}
 }
@@ -53,6 +53,7 @@ base = "develop"
 leader = ","
 theme = "dracula"
 agent = "Codex"
+agent-placement = "tab"
 
 [keys]
 quit = ["q", "ctrl+q"]
@@ -68,7 +69,7 @@ next-focus = []
 		"next-focus":       {},
 		"ops.inner-change": {"c i p"},
 	}
-	if cfg.Base != "develop" || cfg.Leader != "," || cfg.Theme != "dracula" || cfg.Agent != "Codex" || !reflect.DeepEqual(cfg.Keys, want) {
+	if cfg.Base != "develop" || cfg.Leader != "," || cfg.Theme != "dracula" || cfg.Agent != "Codex" || cfg.AgentPlacement != "tab" || !reflect.DeepEqual(cfg.Keys, want) {
 		t.Fatalf("Load() = %+v", cfg)
 	}
 }
@@ -83,17 +84,30 @@ func TestLoadKeepsDefaultsForAbsentSettings(t *testing.T) {
 	}
 }
 
+func TestLoadAgentPlacement(t *testing.T) {
+	for _, placement := range []string{"below", "above", "left", "right", "tab"} {
+		t.Run(placement, func(t *testing.T) {
+			cfg, err := Load(writeConfig(t, "agent-placement = \""+placement+"\"\n"))
+			if err != nil || cfg.AgentPlacement != placement {
+				t.Fatalf("Load = %+v, %v", cfg, err)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsInvalidFile(t *testing.T) {
 	cases := map[string]struct {
 		content, want string
 	}{
-		"syntax error":     {"base = ", "config.toml"},
-		"unknown setting":  {"bsae = \"main\"\n", "unknown setting bsae"},
-		"wrong type":       {"leader = 1\n", "config.toml"},
-		"empty base":       {"base = \"  \"\n", "base must not be empty"},
-		"empty leader":     {"leader = \"\"\n", "leader must not be empty"},
-		"empty key string": {"[keys]\nquit = [\"\"]\n", "keys.quit has an empty key"},
-		"keys not a list":  {"[keys]\nquit = \"q\"\n", "config.toml"},
+		"syntax error":      {"base = ", "config.toml"},
+		"unknown setting":   {"bsae = \"main\"\n", "unknown setting bsae"},
+		"wrong type":        {"leader = 1\n", "config.toml"},
+		"empty base":        {"base = \"  \"\n", "base must not be empty"},
+		"empty leader":      {"leader = \"\"\n", "leader must not be empty"},
+		"invalid placement": {"agent-placement = \"diagonal\"\n", "agent-placement must be"},
+		"empty placement":   {"agent-placement = \"\"\n", "agent-placement must be"},
+		"empty key string":  {"[keys]\nquit = [\"\"]\n", "keys.quit has an empty key"},
+		"keys not a list":   {"[keys]\nquit = \"q\"\n", "config.toml"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

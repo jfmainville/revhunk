@@ -107,7 +107,12 @@ func run(args []string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-		model = model.WithAgent(cfg.Agent, func(name string) error { return config.SetAgent(path, name) })
+		manager := func(dir string) review.Agent { return agent.NewWithPlacement(dir, cfg.AgentPlacement) }
+		model = model.WithAgent(cfg.Agent, func(name string) error { return config.SetAgent(path, name) }).WithAgentManager(manager)
+		model = model.WithAgentReview(func(ctx context.Context, dir, base string) (tui.Model, error) {
+			opened, err := setup(ctx, dir, base)
+			return opened.WithAgentManager(manager), err
+		})
 		responsive, mouse := tui.WithResponsiveMouse(model)
 		_, err = tea.NewProgram(responsive, mouse).Run()
 		return err

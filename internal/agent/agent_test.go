@@ -105,9 +105,50 @@ func TestPromptStartsNewPaneInsideHerdr(t *testing.T) {
 	if err != nil || name != "Claude Code" {
 		t.Fatalf("Prompt = %q, %v", name, err)
 	}
-	want := []string{"pane split --current --direction right --cwd /repo --no-focus", "agent start revhunk-w1-p9 --kind claude --pane w1:p9", "agent prompt w1:p9 fix it"}
+	want := []string{"pane split --current --direction down --cwd /repo --no-focus", "agent start revhunk-w1-p9 --kind claude --pane w1:p9", "agent prompt w1:p9 fix it"}
 	if got := calls(t, log); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestHerdrStartPlacement(t *testing.T) {
+	for _, tc := range []struct{ placement, create, extra string }{
+		{"below", "pane split --current --direction down --cwd /repo --no-focus", ""},
+		{"above", "pane split --current --direction down --cwd /repo --no-focus", "pane swap --source-pane w1:p9 --target-pane w1:p1\n"},
+		{"left", "pane split --current --direction right --cwd /repo --no-focus", "pane swap --source-pane w1:p9 --target-pane w1:p1\n"},
+		{"right", "pane split --current --direction right --cwd /repo --no-focus", ""},
+		{"tab", "tab create --cwd /repo --no-focus --workspace w1", ""},
+	} {
+		t.Run(tc.placement, func(t *testing.T) {
+			log := fakeBinary(t, "herdr", `if [ "$2" = split ]; then printf '{"result":{"pane":{"pane_id":"w1:p9"}}}'; fi
+if [ "$2" = create ]; then printf '{"result":{"root_pane":{"pane_id":"w1:p9"}}}'; fi`)
+			t.Setenv("HERDR_PANE_ID", "w1:p1")
+			t.Setenv("HERDR_WORKSPACE_ID", "w1")
+			pane, err := (Agent{Placement: tc.placement}).Start(context.Background(), review.AgentKind{ID: "codex"}, "/repo", "")
+			if err != nil || pane.ID != "w1:p9" {
+				t.Fatalf("Start = %+v, %v", pane, err)
+			}
+			want := tc.create + "\n" + tc.extra + "agent start revhunk-w1-p9 --kind codex --pane w1:p9"
+			if got := strings.Join(calls(t, log), "\n"); got != want {
+				t.Fatalf("calls = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestHerdrStartPlacementErrors(t *testing.T) {
+	for _, tc := range []struct{ placement, body, want string }{
+		{"tab", `printf '{}'`, "returned no pane"},
+		{"tab", `printf invalid`, "read herdr new pane"},
+		{"left", `if [ "$2" = split ]; then printf '{"result":{"pane":{"pane_id":"p9"}}}'; else echo denied; exit 1; fi`, "place new herdr pane p9"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			fakeBinary(t, "herdr", tc.body)
+			t.Setenv("HERDR_PANE_ID", "p1")
+			if _, err := (Agent{Placement: tc.placement}).Start(context.Background(), review.AgentKind{ID: "codex"}, "/repo", ""); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

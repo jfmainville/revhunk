@@ -95,6 +95,27 @@ if [ "$1" = display-message ]; then printf '0 0'; fi`)
 	}
 }
 
+func TestTmuxStartPlacement(t *testing.T) {
+	for _, tc := range []struct{ placement, command string }{
+		{"", "split-window -d -v"}, {"below", "split-window -d -v"},
+		{"above", "split-window -d -v -b"}, {"left", "split-window -d -h -b"},
+		{"right", "split-window -d -h"}, {"tab", "new-window -d"},
+	} {
+		t.Run(tc.placement, func(t *testing.T) {
+			log := fakeTmux(t, `printf '%%7'`)
+			t.Setenv("TMUX_PANE", "%0")
+			pane, err := (Tmux{Placement: tc.placement}).Start(context.Background(), review.AgentKind{ID: "codex"}, "/repo", "")
+			if err != nil || pane.ID != "%7" {
+				t.Fatalf("Start = %+v, %v", pane, err)
+			}
+			want := tc.command + " -t %0 -P -F #{pane_id} -c /repo codex"
+			if got := strings.Join(calls(t, log), "\n"); got != want {
+				t.Fatalf("calls = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestTmuxFocusHandlesZoom(t *testing.T) {
 	for _, tc := range []struct {
 		state   string
