@@ -1210,7 +1210,7 @@ func TestSmallHelpers(t *testing.T) {
 	if got := ansi.Strip(box("a-very-long-title", "right", nil, 12, 2, colorPrimary)); strings.Contains(got, "right") {
 		t.Fatalf("right label should be dropped when it does not fit: %q", got)
 	}
-	if got := ansi.Strip(renderFileHeader(review.File{Path: strings.Repeat("x", 50)}, false, false, false, 20)); lipgloss.Width(got) != 20 {
+	if got := ansi.Strip(renderFileHeader(review.File{Path: strings.Repeat("x", 50)}, 0, false, false, false, 20)); lipgloss.Width(got) != 20 {
 		t.Fatalf("narrow header width = %d", lipgloss.Width(got))
 	}
 }
@@ -2044,13 +2044,62 @@ func TestTallWrappedLineKeepsCursorVisible(t *testing.T) {
 
 func TestDiffFileHeaderUsesAccentBackground(t *testing.T) {
 	for _, cursor := range []bool{false, true} {
-		header := renderFileHeader(review.File{Path: "internal/example.go", Status: review.StatusModified, Additions: 2, Deletions: 1}, false, false, cursor, 80)
+		header := renderFileHeader(review.File{Path: "internal/example.go", Status: review.StatusModified, Additions: 2, Deletions: 1}, 3, false, false, cursor, 80)
 		if !strings.Contains(header, "48;2;"+rgbCode(colorPrimary)) || !strings.Contains(header, "38;2;"+rgbCode(colorOnPrimary)) {
 			t.Fatalf("file header should use the accent background and contrasting text: %q", header)
 		}
 		if text := ansi.Strip(header); !strings.Contains(text, "internal/example.go") || !strings.Contains(text, "+2 -1") || lipgloss.Width(text) != 80 {
 			t.Fatalf("file header should fit and retain its contents: %q", text)
 		}
+	}
+}
+
+func TestCommentCountMatchesExactFileAndIncludesReplies(t *testing.T) {
+	m, _ := loaded(t)
+	m.files = []review.File{
+		{Path: "src/main.go", Status: review.StatusModified},
+		{Path: "other/main.go", Status: review.StatusModified},
+	}
+	m.comments = []review.Comment{
+		{ID: "one", Path: "src/main.go", Replies: []string{"reply"}},
+		{ID: "two", Path: "src/main.go"},
+		{ID: "other", Path: "other/main.go", Replies: []string{"a", "b"}},
+		{ID: "pr-level", Path: "", Body: "general"},
+	}
+
+	if got := m.commentCount("src/main.go"); got != 3 {
+		t.Fatalf("src/main.go count = %d, want 3", got)
+	}
+	if got := m.commentCount("other/main.go"); got != 3 {
+		t.Fatalf("other/main.go count = %d, want 3", got)
+	}
+	if got := m.commentCount("missing.go"); got != 0 {
+		t.Fatalf("missing.go count = %d, want 0", got)
+	}
+}
+
+func TestCommentBadgeUpdatesAfterCommentChanges(t *testing.T) {
+	m, _ := loaded(t)
+	m.files = []review.File{{Path: "main.go", Status: review.StatusModified}}
+	m.relayout()
+
+	if strings.Contains(screen(m), " 1 comments") {
+		t.Fatalf("zero comments should have no badge: %q", screen(m))
+	}
+	m = update(t, m, commentsMsg{comments: []review.Comment{{ID: "a", Path: "main.go", Commit: m.commitSHA()}}})
+	if !strings.Contains(screen(m), "1 comments") {
+		t.Fatalf("added comment should show badge: %q", screen(m))
+	}
+	m = update(t, m, commentsMsg{comments: nil})
+	if strings.Contains(screen(m), "1 comments") {
+		t.Fatalf("removed comment should hide badge: %q", screen(m))
+	}
+}
+
+func TestCommentBadgeIsAccessibleAndFitsNarrowHeader(t *testing.T) {
+	header := renderFileHeader(review.File{Path: "src/main.go", Status: review.StatusModified}, 2, false, false, false, 20)
+	if text := ansi.Strip(header); !strings.Contains(text, "2") || lipgloss.Width(text) != 20 {
+		t.Fatalf("badge count should be visible and header should fit: %q", text)
 	}
 }
 

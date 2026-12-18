@@ -2055,6 +2055,16 @@ func (m Model) visible(c review.Comment, path string) bool {
 	return c.Path == path && c.Commit == m.commitSHA() && !(c.Resolved && m.pr.Number == 0)
 }
 
+func (m Model) commentCount(path string) int {
+	count := 0
+	for _, c := range m.comments {
+		if m.visible(c, path) {
+			count += 1 + len(c.Replies)
+		}
+	}
+	return count
+}
+
 func anchoredAt(c review.Comment, l review.Line) bool {
 	if c.Side == review.SideLeft {
 		return l.Kind != review.LineAdded && l.Kind != review.LineHunk && l.Old == c.End
@@ -2587,7 +2597,7 @@ func (m Model) diffLines() []string {
 		switch r.kind {
 		case rowFile:
 			p := m.files[r.file].Path
-			lines = append(lines, renderFileHeader(m.files[r.file], m.viewed[p], m.viewed[p] || m.collapsed[p], cursor, width))
+			lines = append(lines, renderFileHeader(m.files[r.file], m.commentCount(p), m.viewed[p], m.viewed[p] || m.collapsed[p], cursor, width))
 		case rowHunk:
 			lines = append(lines, renderHunk(m.lines[r.file][r.line].Text, width, cursor))
 		case rowLine:
