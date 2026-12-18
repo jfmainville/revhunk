@@ -12,7 +12,8 @@ import (
 )
 
 type Tuios struct {
-	Dir string
+	Dir       string
+	Placement string
 }
 
 var tuiosNames = map[string]string{
@@ -41,21 +42,78 @@ func (Tuios) Available(context.Context) ([]review.AgentKind, error) {
 	return installed(tuiosNames), nil
 }
 
-func (Tuios) Start(ctx context.Context, kind review.AgentKind, dir, text string) (review.AgentPane, error) {
-	command := commandName(kind.ID)
-	args := []string{"start-agent", command, "--cwd", dir, "--print-id"}
-	if text != "" {
-		args = append(args, "--prompt", text)
+func (t Tuios) Start(ctx context.Context, kind review.AgentKind, dir, text string) (review.AgentPane, error) {
+	args := []string{"start-agent", commandName(kind.ID), "--cwd", dir, "--print-id"}
+	if t.Placement == "tab" {
+		out, err := tuiosRun(ctx, "list-workspaces", "--json")
+		if err != nil {
+			return review.AgentPane{Name: kind.Name}, err
+		}
+		var list struct {
+			Workspaces []struct {
+				Workspace int  `json:"workspace"`
+				Windows   int  `json:"window_count"`
+				Current   bool `json:"current"`
+			} `json:"workspaces"`
+		}
+		if err := json.Unmarshal(out, &list); err != nil {
+			return review.AgentPane{Name: kind.Name}, fmt.Errorf("read tuios workspaces: %w", err)
+		}
+		workspace := 0
+		for _, w := range list.Workspaces {
+			if w.Workspace > 0 && w.Windows == 0 && !w.Current {
+				workspace = w.Workspace
+				break
+			}
+		}
+		if workspace == 0 {
+			return review.AgentPane{Name: kind.Name}, fmt.Errorf("no empty tuios workspace available for a new tab")
+		}
+		args = append(args, "--workspace", fmt.Sprint(workspace))
+	} else {
+		if os.Getenv("TUIOS_PANE_ID") == "" {
+			return review.AgentPane{Name: kind.Name}, fmt.Errorf("cannot place agent: TUIOS_PANE_ID is not set")
+		}
+		side := t.Placement
+		switch side {
+		case "", "below":
+			side = "down"
+		case "above":
+			side = "up"
+		}
+		command := commandName(kind.ID)
+		if path, err := exec.LookPath(command); err == nil {
+			command = path
+		}
+		args = []string{"split-window", side, "-w", os.Getenv("TUIOS_PANE_ID"), "--cwd", dir, "--no-focus", "--json", "--", command}
 	}
 	out, err := tuiosRun(ctx, args...)
 	if err != nil {
 		return review.AgentPane{Name: kind.Name}, err
 	}
 	id := strings.TrimSpace(string(out))
-	if id == "" {
-		return review.AgentPane{}, fmt.Errorf("tuios start-agent returned no pane ID")
+	if t.Placement != "tab" {
+		var result struct {
+			ID string `json:"window_id"`
+		}
+		if err := json.Unmarshal(out, &result); err != nil {
+			return review.AgentPane{Name: kind.Name}, fmt.Errorf("read tuios split result: %w", err)
+		}
+		id = result.ID
 	}
-	return review.AgentPane{ID: id, Name: kind.Name, Directory: dir}, nil
+	if id == "" {
+		return review.AgentPane{Name: kind.Name}, fmt.Errorf("tuios returned no pane ID")
+	}
+	pane := review.AgentPane{ID: id, Name: kind.Name, Directory: dir}
+	if _, err := tuiosRun(ctx, "wait-for", "agent-state", "-w", id, "--until", "idle,done"); err != nil {
+		return pane, fmt.Errorf("agent %s started but is not ready: %w", id, err)
+	}
+	if text != "" {
+		if _, err := t.Prompt(ctx, pane, text); err != nil {
+			return pane, fmt.Errorf("agent %s started but prompt failed: %w", id, err)
+		}
+	}
+	return pane, nil
 }
 
 func (Tuios) Interrupt(ctx context.Context, pane review.AgentPane) error {
@@ -151,7 +209,7 @@ func (t Tuios) Panes(ctx context.Context) ([]review.AgentPane, error) {
 			panes = append(panes, review.AgentPane{ID: ag.WindowID, Name: name, Directory: ag.Cwd, Worktree: tree.dir, Session: ag.Session, Branch: tree.branch, Title: ag.Name, State: ag.State, Model: model})
 		}
 	}
-	return panes, nil
+	return review.DeduplicateAgentPanes(panes), nil
 }
 
 func tuiosRun(ctx context.Context, args ...string) ([]byte, error) {

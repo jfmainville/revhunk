@@ -12,7 +12,8 @@ import (
 )
 
 type Tmux struct {
-	Dir string
+	Dir       string
+	Placement string
 }
 
 var tmuxNames = map[string]string{
@@ -49,7 +50,22 @@ func (t Tmux) Start(ctx context.Context, kind review.AgentKind, dir, text string
 	if text != "" {
 		return review.AgentPane{}, errors.New("tmux cannot reliably send a first prompt before the agent is ready")
 	}
-	out, err := tmuxRun(ctx, "split-window", "-d", "-h", "-P", "-F", "#{pane_id}", "-c", dir, commandName(kind.ID))
+	args := []string{"split-window", "-d", "-v"}
+	switch t.Placement {
+	case "above":
+		args = []string{"split-window", "-d", "-v", "-b"}
+	case "right":
+		args = []string{"split-window", "-d", "-h"}
+	case "left":
+		args = []string{"split-window", "-d", "-h", "-b"}
+	case "tab":
+		args = []string{"new-window", "-d"}
+	}
+	if target := os.Getenv("TMUX_PANE"); target != "" {
+		args = append(args, "-t", target)
+	}
+	args = append(args, "-P", "-F", "#{pane_id}", "-c", dir, commandName(kind.ID))
+	out, err := tmuxRun(ctx, args...)
 	if err != nil {
 		return review.AgentPane{}, err
 	}
@@ -108,7 +124,7 @@ func (t Tmux) Panes(ctx context.Context) ([]review.AgentPane, error) {
 			panes = append(panes, review.AgentPane{ID: fields[0], Name: name, Directory: fields[1], Worktree: tree.dir, Branch: tree.branch, Title: fields[3]})
 		}
 	}
-	return panes, nil
+	return review.DeduplicateAgentPanes(panes), nil
 }
 
 func tmuxRun(ctx context.Context, args ...string) ([]byte, error) {

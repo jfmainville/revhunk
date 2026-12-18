@@ -658,6 +658,23 @@ func TestAgentPanesListsTheAgentPanes(t *testing.T) {
 	}
 }
 
+func TestDeduplicateAgentPanes(t *testing.T) {
+	panes := []review.AgentPane{
+		{ID: "w1", Session: "one", Name: "Codex"},
+		{ID: "w1", Session: "one", Name: "Codex"},
+		{ID: "w1", Session: "two", Name: "Codex"},
+		{Name: "opencode"},
+	}
+	got := review.DeduplicateAgentPanes(panes)
+	want := []review.AgentPane{
+		{ID: "w1", Session: "one", Name: "Codex"},
+		{ID: "w1", Session: "two", Name: "Codex"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("DeduplicateAgentPanes = %+v, want %+v", got, want)
+	}
+}
+
 func TestPreferredPane(t *testing.T) {
 	codex, claude, claude2 := review.AgentPane{ID: "w1", Name: "Codex"}, review.AgentPane{ID: "w2", Name: "Claude Code"}, review.AgentPane{ID: "w3", Name: "Claude Code"}
 	cases := map[string]struct {

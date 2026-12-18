@@ -2055,6 +2055,16 @@ func (m Model) visible(c review.Comment, path string) bool {
 	return c.Path == path && c.Commit == m.commitSHA() && !(c.Resolved && m.pr.Number == 0)
 }
 
+func (m Model) commentCount(path string) int {
+	count := 0
+	for _, c := range m.comments {
+		if m.visible(c, path) {
+			count += 1 + len(c.Replies)
+		}
+	}
+	return count
+}
+
 func anchoredAt(c review.Comment, l review.Line) bool {
 	if c.Side == review.SideLeft {
 		return l.Kind != review.LineAdded && l.Kind != review.LineHunk && l.Old == c.End
@@ -2549,7 +2559,11 @@ func (m Model) fileLines() ([]string, []int) {
 			bar, nameColor = base.Foreground(colorPrimary).Render("▌"+indent[1:]), colorPrimary
 		}
 		left := bar + statusStyle(f.Status).Inherit(base).Render(statusLetter(f.Status)) + base.Foreground(nameColor).Render(" "+name)
-		right := base.Render(" ") + counts(f.Additions, f.Deletions, base) + base.Foreground(colorAdd).Render(" "+mark+" ")
+		badge := ""
+		if count := m.commentCount(f.Path); count > 0 {
+			badge = fmt.Sprintf(" %s %d", iconComment, count)
+		}
+		right := base.Render(badge+" ") + counts(f.Additions, f.Deletions, base) + base.Foreground(colorAdd).Render(" "+mark+" ")
 		gap := inner - lipgloss.Width(left) - lipgloss.Width(right)
 		lines = append(lines, fit(left+base.Render(strings.Repeat(" ", max(gap, 0))), inner-lipgloss.Width(right), base)+right)
 		files = append(files, i)

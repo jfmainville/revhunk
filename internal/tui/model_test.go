@@ -2054,6 +2054,49 @@ func TestDiffFileHeaderUsesAccentBackground(t *testing.T) {
 	}
 }
 
+func TestCommentCountMatchesExactFileAndIncludesReplies(t *testing.T) {
+	m, _ := loaded(t)
+	m.files = []review.File{
+		{Path: "src/main.go", Status: review.StatusModified},
+		{Path: "other/main.go", Status: review.StatusModified},
+	}
+	m.comments = []review.Comment{
+		{ID: "one", Path: "src/main.go", Replies: []string{"reply"}},
+		{ID: "two", Path: "src/main.go"},
+		{ID: "other", Path: "other/main.go", Replies: []string{"a", "b"}},
+		{ID: "pr-level", Path: "", Body: "general"},
+	}
+
+	if got := m.commentCount("src/main.go"); got != 3 {
+		t.Fatalf("src/main.go count = %d, want 3", got)
+	}
+	if got := m.commentCount("other/main.go"); got != 3 {
+		t.Fatalf("other/main.go count = %d, want 3", got)
+	}
+	if got := m.commentCount("missing.go"); got != 0 {
+		t.Fatalf("missing.go count = %d, want 0", got)
+	}
+}
+
+func TestCommentBadgeUpdatesInFileExplorer(t *testing.T) {
+	m, st := loaded(t)
+	st.comments = []review.Comment{{ID: "a", Path: "a/main.go", Commit: m.commitSHA()}, {ID: "b", Path: "a/main.go", Commit: m.commitSHA(), Replies: []string{"reply"}}}
+	m = update(t, m, commentsMsg{comments: st.comments})
+
+	lines, _ := m.fileLines()
+	out := strings.Join(lines, "\n")
+	if !strings.Contains(out, "main.go") || !strings.Contains(out, iconComment+" 3") {
+		t.Fatalf("file explorer should show exact comment count: %q", out)
+	}
+
+	m = update(t, m, commentsMsg{comments: nil})
+	lines, _ = m.fileLines()
+	out = strings.Join(lines, "\n")
+	if strings.Contains(out, " 3") {
+		t.Fatalf("removed comments should hide badge: %q", out)
+	}
+}
+
 func TestExplorerShowsLineCounts(t *testing.T) {
 	m, _ := loaded(t)
 	out := screen(m)

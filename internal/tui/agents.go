@@ -132,12 +132,33 @@ func (m *Model) applyAgentList(msg agentListMsg) {
 		m.err = msg.err
 		return
 	}
-	selected := ""
+	var selected review.AgentPane
 	if m.agentManager.selected < len(m.agentManager.panes) {
-		selected = m.agentManager.panes[m.agentManager.selected].ID
+		selected = m.agentManager.panes[m.agentManager.selected]
 	}
-	m.agentManager.panes = slices.DeleteFunc(slices.Clone(msg.panes), func(p review.AgentPane) bool { return p.ID == "" })
-	if i := slices.IndexFunc(m.agentManager.panes, func(p review.AgentPane) bool { return p.ID == selected }); i >= 0 {
+	incoming := review.DeduplicateAgentPanes(msg.panes)
+	previous := m.agentManager.panes
+	merged := make([]review.AgentPane, 0, len(incoming))
+	for _, pane := range incoming {
+		if i := slices.IndexFunc(previous, func(old review.AgentPane) bool {
+			return old.ID == pane.ID && old.Session == pane.Session
+		}); i >= 0 {
+			if pane.Title == "" {
+				pane.Title = previous[i].Title
+			}
+			if pane.State == "" {
+				pane.State = previous[i].State
+			}
+			if pane.Model == "" {
+				pane.Model = previous[i].Model
+			}
+		}
+		merged = append(merged, pane)
+	}
+	m.agentManager.panes = merged
+	if i := slices.IndexFunc(m.agentManager.panes, func(p review.AgentPane) bool {
+		return p.ID == selected.ID && p.Session == selected.Session
+	}); i >= 0 {
 		m.agentManager.selected = i
 	} else {
 		m.agentManager.selected = min(m.agentManager.selected, max(len(m.agentManager.panes)-1, 0))
@@ -252,8 +273,8 @@ func agentColumnStyle(index int) lipgloss.Style {
 }
 
 func (m Model) agentLines() []string {
-	widths := []int{13, 32, 16, 14, 40, 16}
-	minimum := []int{13, 18, 8, 8, 18, 12}
+	widths := []int{13, 48, 16, 14, 32, 16}
+	minimum := []int{13, 22, 8, 8, 18, 12}
 	available := max(m.width-4, 0)
 	total := func() int {
 		n, columns := 0, 0
@@ -265,7 +286,7 @@ func (m Model) agentLines() []string {
 		}
 		return n + max(columns-1, 0)*2
 	}
-	for _, i := range []int{5, 3, 1, 2, 4} {
+	for _, i := range []int{5, 3, 2, 1, 4} {
 		for total() > available && widths[i] > minimum[i] {
 			widths[i]--
 		}

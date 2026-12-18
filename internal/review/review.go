@@ -287,6 +287,41 @@ type AgentPane struct {
 	Model     string
 }
 
+func DeduplicateAgentPanes(panes []AgentPane) []AgentPane {
+	unique := make([]AgentPane, 0, len(panes))
+	for _, pane := range panes {
+		if pane.ID == "" {
+			continue
+		}
+		i := slices.IndexFunc(unique, func(existing AgentPane) bool {
+			return existing.ID == pane.ID && existing.Session == pane.Session
+		})
+		if i >= 0 {
+			if pane.Name != "" {
+				unique[i].Name = pane.Name
+			}
+			if pane.Directory != "" {
+				unique[i].Directory = pane.Directory
+			}
+			if pane.Worktree != "" {
+				unique[i].Worktree = pane.Worktree
+			}
+			if pane.State != "" {
+				unique[i].State = pane.State
+			}
+			if pane.Title != "" {
+				unique[i].Title = pane.Title
+			}
+			if pane.Model != "" {
+				unique[i].Model = pane.Model
+			}
+			continue
+		}
+		unique = append(unique, pane)
+	}
+	return unique
+}
+
 type AgentKind struct {
 	ID   string
 	Name string
@@ -655,7 +690,11 @@ func (s *Service) AgentPanes(ctx context.Context) ([]AgentPane, error) {
 	if s.agent == nil {
 		return nil, errNoAgent
 	}
-	return s.agent.Panes(ctx)
+	panes, err := s.agent.Panes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return DeduplicateAgentPanes(panes), nil
 }
 
 func (s *Service) AgentKinds(ctx context.Context) ([]AgentKind, error) {

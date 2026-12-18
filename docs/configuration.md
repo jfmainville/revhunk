@@ -23,6 +23,9 @@ theme = "catppuccin"
 # Agent that receives sent comments, the name shown in the agent picker. Unset by default, which asks when several agents are open.
 # agent = "Claude Code"
 
+# Where new agents open relative to Revhunk: below, above, left, right, or tab.
+agent-placement = "below"
+
 # Key bindings, each set to its default keys. An empty list disables a binding.
 [keys]
 quit = ["q"]
