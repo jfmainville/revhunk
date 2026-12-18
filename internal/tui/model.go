@@ -2561,7 +2561,7 @@ func (m Model) fileLines() ([]string, []int) {
 		left := bar + statusStyle(f.Status).Inherit(base).Render(statusLetter(f.Status)) + base.Foreground(nameColor).Render(" "+name)
 		badge := ""
 		if count := m.commentCount(f.Path); count > 0 {
-			badge = fmt.Sprintf(" %d", count)
+			badge = fmt.Sprintf(" %s %d", iconComment, count)
 		}
 		right := base.Render(badge+" ") + counts(f.Additions, f.Deletions, base) + base.Foreground(colorAdd).Render(" "+mark+" ")
 		gap := inner - lipgloss.Width(left) - lipgloss.Width(right)

@@ -2085,7 +2085,7 @@ func TestCommentBadgeUpdatesInFileExplorer(t *testing.T) {
 
 	lines, _ := m.fileLines()
 	out := strings.Join(lines, "\n")
-	if !strings.Contains(out, "main.go") || !strings.Contains(out, " 3") {
+	if !strings.Contains(out, "main.go") || !strings.Contains(out, iconComment+" 3") {
 		t.Fatalf("file explorer should show exact comment count: %q", out)
 	}
 
