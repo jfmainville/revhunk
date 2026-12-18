@@ -2559,7 +2559,11 @@ func (m Model) fileLines() ([]string, []int) {
 			bar, nameColor = base.Foreground(colorPrimary).Render("▌"+indent[1:]), colorPrimary
 		}
 		left := bar + statusStyle(f.Status).Inherit(base).Render(statusLetter(f.Status)) + base.Foreground(nameColor).Render(" "+name)
-		right := base.Render(" ") + counts(f.Additions, f.Deletions, base) + base.Foreground(colorAdd).Render(" "+mark+" ")
+		badge := ""
+		if count := m.commentCount(f.Path); count > 0 {
+			badge = fmt.Sprintf(" %d", count)
+		}
+		right := base.Render(badge+" ") + counts(f.Additions, f.Deletions, base) + base.Foreground(colorAdd).Render(" "+mark+" ")
 		gap := inner - lipgloss.Width(left) - lipgloss.Width(right)
 		lines = append(lines, fit(left+base.Render(strings.Repeat(" ", max(gap, 0))), inner-lipgloss.Width(right), base)+right)
 		files = append(files, i)
@@ -2597,7 +2601,7 @@ func (m Model) diffLines() []string {
 		switch r.kind {
 		case rowFile:
 			p := m.files[r.file].Path
-			lines = append(lines, renderFileHeader(m.files[r.file], m.commentCount(p), m.viewed[p], m.viewed[p] || m.collapsed[p], cursor, width))
+			lines = append(lines, renderFileHeader(m.files[r.file], m.viewed[p], m.viewed[p] || m.collapsed[p], cursor, width))
 		case rowHunk:
 			lines = append(lines, renderHunk(m.lines[r.file][r.line].Text, width, cursor))
 		case rowLine:
