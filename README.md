@@ -1,30 +1,148 @@
 # Revhunk
 
-Revhunk is a pull request review tool with a Bubble Tea terminal interface. It reviews the commits on the current git branch, such as changes made by a coding agent, as one continuous diff with inline comments, and manages your GitHub pull requests, from their details and conversation to a full code review. The review logic lives apart from the terminal UI so a future web or mobile client can reuse the same review service.
+Revhunk is a terminal pull request review tool for Git and GitHub. Review every commit and working-tree change on the current branch as one continuous diff, leave inline comments, send feedback to coding agents, and manage pull requests without leaving your terminal.
+
+## Highlights
+
+- Review commits, staged and unstaged changes, and untracked textual files together.
+- Add inline comments, suggestions, notes, and issues with vim-style editing.
+- Send or copy review feedback to a coding agent pane.
+- Browse, comment on, review, and merge GitHub pull requests.
+- Keep comments and viewed files in `.git/revhunk.json` per branch or pull request.
 
 ## Requirements
 
 - Go 1.26 or later
-- A [Nerd Font](https://www.nerdfonts.com) version 3 or later set as the terminal font, since the icons are Nerd Font glyphs from GitHub's Octicons
 - `git`
-- [herdr](https://herdr.dev) or `tuios` with a supported coding agent, only to manage panes and send comments with `S`
-- The [GitHub CLI](https://cli.github.com), `gh`, signed in with `gh auth login`, only for the **Pull Request** tab
+- A terminal using a [Nerd Font](https://www.nerdfonts.com) version 3 or later
+- The [GitHub CLI](https://cli.github.com), `gh`, only for Pull Request features. Run `gh auth login` before using them.
+- [herdr](https://herdr.dev), `tuios`, or `tmux` with a supported coding agent only to send comments to agent panes.
 
 ## Install
 
-Each [GitHub release](https://github.com/jfmainville/revhunk/releases) has `revhunk` for Linux and macOS on `amd64` and `arm64`, as `.tar.gz` archives and `.deb` packages for Linux. Install a `.deb` with `sudo apt install ./revhunk_<version>_linux_<arch>.deb`.
+Download a release for Linux or macOS on `amd64` or `arm64` from the [GitHub releases page](https://github.com/jfmainville/revhunk/releases). Linux releases include `.tar.gz` archives and `.deb` packages.
 
-Run `revhunk upgrade` to replace the binary with the latest release. The download is verified against `checksums.txt` before the binary is replaced. A `revhunk` installed under `/usr/bin` from a `.deb` cannot be replaced, so the command downloads and verifies the matching `.deb` and prints the `sudo apt install` command to run.
+Install a Debian package with:
+
+```bash
+sudo apt install ./revhunk_<version>_linux_<arch>.deb
+```
+
+Extract an archive and place `revhunk` on your `PATH`:
+
+```bash
+mkdir -p ~/.local/bin
+tar -C ~/.local/bin -xzf revhunk_<version>_<os>_<arch>.tar.gz
+```
+
+Upgrade an existing release from the terminal:
+
+```bash
+revhunk upgrade
+```
+
+Revhunk verifies `checksums.txt` before replacing a binary. If Revhunk is installed under `/usr/bin` from a `.deb`, the upgrade command downloads and verifies the matching package and prints the `sudo apt install` command to run.
+
+To build and run from source:
+
+```bash
+go build -o bin/revhunk ./cmd/revhunk
+./bin/revhunk
+```
+
+## Quick start
+
+Run Revhunk inside a git repository:
+
+```bash
+cd <repository>
+revhunk
+```
+
+The interface opens on the **Agents** tab. Press `2` to open **Review**.
+
+1. The **Review** tab compares the current branch with its base branch.
+2. Use `j` and `k` or the mouse to select a commit or file.
+3. Move through the diff and press `c` to comment on a line or range, or `C` to comment on the whole file.
+4. Press `ctrl+s` to save a comment. Use `tab` to change its type.
+5. Press `S` to send unsent comments to an active coding-agent pane, or `y` to copy them.
+6. Press `3` to open **Pull Request** and browse pull requests for the repository.
+7. Press `?` at any time to show all available keys.
+
+Use `-base` to compare against a specific branch:
+
+```bash
+revhunk -base main
+```
+
+See [Configuration](docs/configuration.md) to set a persistent base branch, theme, agent, leader key, and key bindings.
+
+## Interface
+
+Revhunk has three tabs:
+
+| Tab              | Purpose                                                          | Open |
+| ---------------- | ---------------------------------------------------------------- | ---- |
+| **Agents**       | Start, select, prompt, interrupt, and review coding-agent panes. | `1`  |
+| **Review**       | Review the current branch or a coding-agent worktree.            | `2`  |
+| **Pull Request** | Browse and act on GitHub pull requests.                          | `3`  |
+
+A screen of Revhunk typically contains a commit or agent list, a file explorer, a continuous diff, and optional inline comments. The status bar shows the active mode and loading or result messages. On the **Review** tab it also shows the branch, search state, comment count, and viewed-file count.
+
+For more detailed screenshots or terminal examples, the [project documentation](docs/) and the interface's built-in `?` help cover the supported views and keys.
+
+## Navigation
+
+- `tab` and `shift+tab` cycle focus.
+- `j` and `k`, or `↓` and `↑`, move through lists and diffs.
+- `f` and `F` move to the next and previous file.
+- `/` searches the diff; `n` and `N` move between matches.
+- `v` starts a visual range selection, then `c` comments on it.
+- `t` shows or hides the comments pane.
+- `-` marks the file under the cursor viewed.
+- `g f` opens the current file in `$VISUAL`, `$EDITOR`, or `nvim`.
+- `esc` cancels the current selection or closes help and modals.
+- `q` quits; `ctrl+c` quits immediately.
+
+## Pull request workflow
+
+Press `3` to open the **Pull Request** tab. The left pane lists pull requests and the right pane shows details, activity, comments, commits, and files.
+
+- Press `s` to change the pull request filter.
+- Press `enter` to focus the selected pull request details.
+- Press `gd` to open its review diff.
+- Press `A` to search and run pull request actions.
+- Press `ge` to edit the title and description.
+- Press `gc` to create a pull request.
+- Press `gu` to review a pull request by URL.
+- Press `g b` to change the review target branch.
+
+See [Pull requests](docs/pull-requests.md) for the complete pull request workflow and integration behavior.
 
 ## Commands
 
-| Task        | Command                                       |
-| ----------- | --------------------------------------------- |
-| Build       | `go build -o bin/revhunk ./cmd/revhunk`       |
-| Run the TUI | `go run ./cmd/revhunk` or `./bin/revhunk tui` |
-| Format      | `gofmt -w .`                                  |
-| Vet         | `go vet ./...`                                |
-| Test        | `go test ./...`                               |
+| Task                     | Command                                 |
+| ------------------------ | --------------------------------------- |
+| Launch the TUI           | `revhunk` or `revhunk tui`              |
+| Launch from source       | `go run ./cmd/revhunk`                  |
+| Review another base      | `revhunk -base <branch>`                |
+| Clear saved review state | `revhunk -cleanup`                      |
+| Print the version        | `revhunk -version`                      |
+| Upgrade a release        | `revhunk upgrade`                       |
+| Build                    | `go build -o bin/revhunk ./cmd/revhunk` |
+| Format                   | `gofmt -w .`                            |
+| Vet                      | `go vet ./...`                          |
+| Test                     | `go test ./...`                         |
+
+Coding agents can reply from a shell with `revhunk reply <id> <text>`.
+
+## Documentation
+
+- [Configuration](docs/configuration.md): base branch, themes, key bindings, and default agent.
+- [Agents](docs/agents.md): TUIOS, Herdr, tmux, and coding-agent panes.
+- [Pull requests](docs/pull-requests.md): browsing, review, actions, and GitHub integration.
+- [Release process](docs/releases.md): versions and release artifacts.
+- [Contributing](CONTRIBUTING.md): local setup and development workflow.
 
 ## Status bar
 
@@ -98,13 +216,13 @@ Clicking a comment in the comments pane jumps to it like `enter`. Every line of 
 | `tab`, `shift+tab` | Cycle the type (comment, note, issue, suggestion), each drawn in its own color, with issues in red. Picking suggestion adds the commented lines as a ` ```suggestion ` block to edit, and leaving it removes the block |
 | `esc`, `jj`        | Switch to normal mode, where `esc` cancels                                                                                                                                                                             |
 
-The comment text works like vim, on the **Agent** tab and in the pull request review diff, and its Markdown is highlighted as you type: headings, lists, bold, italic, code, links, and quotes. It starts in insert mode, `esc` or `jj` switches to normal mode, where `h` `j` `k` `l`, `w` `b`, `0` `$`, `gg` `G`, `ctrl+d` `ctrl+u`, `i` `a` `I` `A` `o` `O`, `x`, `dd`, `ciw` `cw` `diw` `dw` work, and `esc` in normal mode cancels. `ciw` changes the word under the cursor, `cw` changes to the end of the word, `diw` deletes the word, and `dw` deletes up to the next word. A text longer than its box scrolls to follow the cursor. The cursor is a bar in insert mode and a block in normal mode, in every comment box and modal, and the one line search fields of the modals, always typing, show a bar.
+The comment text works like vim, on the **Agents** tab and in the pull request review diff, and its Markdown is highlighted as you type: headings, lists, bold, italic, code, links, and quotes. It starts in insert mode, `esc` or `jj` switches to normal mode, where `h` `j` `k` `l`, `w` `b`, `0` `$`, `gg` `G`, `ctrl+d` `ctrl+u`, `i` `a` `I` `A` `o` `O`, `x`, `dd`, `ciw` `cw` `diw` `dw` work, and `esc` in normal mode cancels. `ciw` changes the word under the cursor, `cw` changes to the end of the word, `diw` deletes the word, and `dw` deletes up to the next word. A text longer than its box scrolls to follow the cursor. The cursor is a bar in insert mode and a block in normal mode, in every comment box and modal, and the one line search fields of the modals, always typing, show a bar.
 
 Every modal and editor saves with `ctrl+s` only and cancels or closes with `esc` only, so `q` and `enter` are never a shortcut for either.
 
 ## Pull Request tab
 
-Press `2` to open the **Pull Request** tab, and `1` to go back to the **Agent** tab. It lists the open pull requests of the current repository on GitHub, loaded in the background once the branch loads so the tab opens with them, and `s` switches the filter to the ones assigned to you, the ones where your review is requested, the ones you authored, and the ones that involve you, across every repository, then back to the current one. Each pull request takes two lines. The first shows GitHub's state icon, a green `git-pull-request` when open, a gray `git-pull-request-draft` for a draft, a purple `git-merge` when merged, and a red `git-pull-request-closed` when closed, then a mark for its latest checks, a green `✓` passed, `●` running, or `✗` failed, then its number, its title, cut with `…` when it doesn't fit, its added and removed lines, its author, and how long ago it was opened and last updated, each in a column under a header so the rows line up. The second line shows the repository. The list takes 60% of the width and the details sidebar the rest.
+Press `3` to open the **Pull Request** tab, and `1` or `2` to go back to the **Agents** or **Review** tab. It lists the open pull requests of the current repository on GitHub, loaded in the background once the branch loads so the tab opens with them, and `s` switches the filter to the ones assigned to you, the ones where your review is requested, the ones you authored, and the ones that involve you, across every repository, then back to the current one. Each pull request takes two lines. The first shows GitHub's state icon, a green `git-pull-request` when open, a gray `git-pull-request-draft` for a draft, a purple `git-merge` when merged, and a red `git-pull-request-closed` when closed, then a mark for its latest checks, a green `✓` passed, `●` running, or `✗` failed, then its number, its title, cut with `…` when it doesn't fit, its added and removed lines, its author, and how long ago it was opened and last updated, each in a column under a header so the rows line up. The second line shows the repository. The list takes 60% of the width and the details sidebar the rest.
 
 The sidebar on the right shows the selected pull request, and `enter` focuses it. `tab` and `shift+tab` move between its tabs:
 
@@ -115,7 +233,7 @@ The sidebar on the right shows the selected pull request, and `enter` focuses it
 
 Every change is sent to GitHub through `gh`, then the pull request reloads. The list and the selected pull request also reload every 10 seconds while the tab is open, so new checks, comments, and reviews show up on their own.
 
-`gd` opens the pull request's diff in the same continuous diff as the **Agent** tab, with the commits and files panes, search, viewed state, and comments. Comments there are GitHub review comments: `c`, `C`, and a ` ```suggestion ` block add them to your pending review, they show with their author, replies, and `pending`, `resolved`, or published state, and `dd` deletes one. The review diff reloads every 15 seconds, and `esc` closes it once nothing is selected or searched. Viewed files are saved locally, like on the **Agent** tab. A note or an issue is posted as a regular comment since GitHub has no such types.
+`gd` opens the pull request's diff in the same continuous diff as the **Review** tab, with the commits and files panes, search, viewed state, and comments. Comments there are GitHub review comments: `c`, `C`, and a ` ```suggestion ` block add them to your pending review, they show with their author, replies, and `pending`, `resolved`, or published state, and `dd` deletes one. The review diff reloads every 15 seconds, and `esc` closes it once nothing is selected or searched. Viewed files are saved locally, like on the **Review** tab. A note or an issue is posted as a regular comment since GitHub has no such types.
 
 `A` opens the actions of the selected pull request, also from the review diff. With no pull request selected it lists only the ones that need none. It opens in its search, where typing filters them and `↓` `↑` or `ctrl+n` `ctrl+p` move. `esc` leaves the search for the list, where `j` `k` move and `/` or `i` goes back to the search, and `esc` there closes it. `enter` runs the selected action. Each action has its Octicon in the accent color:
 
