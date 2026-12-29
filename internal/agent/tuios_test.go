@@ -222,12 +222,13 @@ func TestTuiosStartPlacementErrors(t *testing.T) {
 
 func TestNewSelectsMultiplexerFromPaneEnvironment(t *testing.T) {
 	cases := map[string]struct {
-		tuios, herdr, tmux string
-		want               review.Agent
+		tuios, herdr, tmux, rex string
+		want                    review.Agent
 	}{
 		"tuios pane":     {tuios: "w1", want: Tuios{Dir: "/repo", Placement: "below"}},
 		"herdr pane":     {herdr: "p1", want: Agent{Dir: "/repo", Placement: "below"}},
 		"tmux pane":      {tmux: "%1", want: Tmux{Dir: "/repo", Placement: "below"}},
+		"rex block":      {rex: "block:1", want: Rex{Dir: "/repo", Placement: "below"}},
 		"both panes":     {tuios: "w1", herdr: "p1", tmux: "%1", want: Tuios{Dir: "/repo", Placement: "below"}},
 		"herdr and tmux": {herdr: "p1", tmux: "%1", want: Agent{Dir: "/repo", Placement: "below"}},
 		"no pane":        {want: noMultiplexer{}},
@@ -237,6 +238,8 @@ func TestNewSelectsMultiplexerFromPaneEnvironment(t *testing.T) {
 			t.Setenv("TUIOS_PANE_ID", tc.tuios)
 			t.Setenv("HERDR_PANE_ID", tc.herdr)
 			t.Setenv("TMUX_PANE", tc.tmux)
+			t.Setenv("REX_BLOCK", tc.rex)
+			t.Setenv("TERM_PROGRAM", "")
 			if got := New("/repo"); got != tc.want {
 				t.Fatalf("New = %#v, want %#v", got, tc.want)
 			}
@@ -322,6 +325,8 @@ func TestNoMultiplexerReturnsErrors(t *testing.T) {
 	t.Setenv("TUIOS_PANE_ID", "")
 	t.Setenv("HERDR_PANE_ID", "")
 	t.Setenv("TMUX_PANE", "")
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("TERM_PROGRAM", "")
 	if _, err := New("/repo").Prompt(context.Background(), review.AgentPane{}, "fix it"); err == nil || !strings.Contains(err.Error(), "no multiplexer found") {
 		t.Fatalf("Prompt error = %v", err)
 	}
