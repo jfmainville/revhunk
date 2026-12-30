@@ -63,10 +63,17 @@ type agentStartedMsg struct {
 }
 
 type agentPromptMsg struct {
-	pane review.AgentPane
-	text string
-	name string
-	err  error
+	pane    review.AgentPane
+	panes   []review.AgentPane
+	text    string
+	name    string
+	missing bool
+	err     error
+}
+
+type agentPromptPanesMsg struct {
+	panes []review.AgentPane
+	err   error
 }
 
 func (m Model) WithAgent(name string, save func(string) error) Model {
@@ -78,15 +85,7 @@ func (m Model) listPanes(send bool) tea.Cmd {
 	svc, root, target := m.svc, m.root, m.reviewPane
 	return func() tea.Msg {
 		panes, err := svc.AgentPanes(context.Background())
-		panes = slices.DeleteFunc(slices.Clone(panes), func(p review.AgentPane) bool {
-			if root == "" {
-				return false
-			}
-			if p.Worktree != "" {
-				return p.Worktree != root
-			}
-			return p.Directory != "" && p.Directory != root && !strings.HasPrefix(p.Directory, root+string(filepath.Separator))
-		})
+		panes = panesForRoot(panes, root)
 		if err == nil && send && target.ID != "" {
 			panes = slices.DeleteFunc(panes, func(p review.AgentPane) bool { return p.ID != target.ID || p.Session != target.Session })
 			if len(panes) == 0 {
@@ -95,6 +94,68 @@ func (m Model) listPanes(send bool) tea.Cmd {
 		}
 		return panesMsg{panes: panes, send: send, err: err}
 	}
+}
+
+func panesForRoot(panes []review.AgentPane, root string) []review.AgentPane {
+	return slices.DeleteFunc(slices.Clone(panes), func(p review.AgentPane) bool {
+		if root == "" {
+			return false
+		}
+		if p.Worktree != "" {
+			return p.Worktree != root
+		}
+		return p.Directory != "" && p.Directory != root && !strings.HasPrefix(p.Directory, root+string(filepath.Separator))
+	})
+}
+
+func (m Model) promptAgentPanes() tea.Cmd {
+	svc := m.svc
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		panes, err := svc.AgentPanes(ctx)
+		return agentPromptPanesMsg{panes: panes, err: err}
+	}
+}
+
+func (m *Model) openAgentPrompt(panes []review.AgentPane) tea.Cmd {
+	if len(panes) == 0 {
+		m.warning = "no agent is open in this session, start one with N in the Agents tab"
+		return nil
+	}
+	cmd := m.openModal(modalAgentPrompt, review.PullRequest{})
+	choices := make([]string, len(panes))
+	for i, pane := range panes {
+		name, state, title := pane.Name, pane.State, pane.Title
+		if name == "" {
+			name = pane.ID
+		}
+		if state == "" {
+			state = "unknown"
+		}
+		if title == "" {
+			title = pane.ID
+		}
+		choices[i] = name + " · " + state + " · " + ansi.Truncate(title, 34, "…")
+	}
+	m.modal.panes = slices.Clone(panes)
+	m.modal.drops = []drop{{name: "agent", choices: choices, searchable: true}}
+	m.modal.title = "send a prompt"
+	m.modal.area.Placeholder = "what should the agent do?"
+	m.modal.area.SetHeight(max(min(6, m.panesHeight()-10), 1))
+	selected := -1
+	if m.tab == tabAgents && m.agentManager.selected >= 0 && m.agentManager.selected < len(m.agentManager.panes) {
+		current := m.agentManager.panes[m.agentManager.selected]
+		selected = slices.IndexFunc(panes, func(pane review.AgentPane) bool { return pane.ID == current.ID && pane.Session == current.Session })
+	}
+	if selected < 0 {
+		selected = slices.IndexFunc(panes, func(pane review.AgentPane) bool { return pane.Name != "" && strings.EqualFold(pane.Name, m.agent) })
+	}
+	if selected >= 0 {
+		m.modal.drops[0].choice = selected
+	}
+	m.modal.setFocus(1)
+	return cmd
 }
 
 func (m *Model) showAgents() tea.Cmd {
@@ -366,7 +427,7 @@ func (m Model) renderAgents() string {
 	if m.modal.open {
 		pane = m.renderModal(pane)
 	}
-	footer := hints([]hint{{desc: "move", keys: []key.Binding{m.keys.Down, m.keys.Up}}, {desc: "prompt", keys: []key.Binding{m.keys.AgentPrompt}}, {desc: "start", keys: []key.Binding{m.keys.AgentStart}}, {desc: "focus", keys: []key.Binding{m.keys.Open}}, {desc: "interrupt", keys: []key.Binding{m.keys.AgentInterrupt}}, {desc: "review", keys: []key.Binding{m.keys.AgentReview}}, {desc: "help", keys: []key.Binding{m.keys.Help}}})
+	footer := hints([]hint{{desc: "move", keys: []key.Binding{m.keys.Down, m.keys.Up}}, {desc: "prompt", keys: []key.Binding{m.keys.AgentPrompt}}, {desc: "prompt any", keys: []key.Binding{m.keys.PromptAnyAgent}}, {desc: "start", keys: []key.Binding{m.keys.AgentStart}}, {desc: "focus", keys: []key.Binding{m.keys.Open}}, {desc: "interrupt", keys: []key.Binding{m.keys.AgentInterrupt}}, {desc: "review", keys: []key.Binding{m.keys.AgentReview}}, {desc: "help", keys: []key.Binding{m.keys.Help}}})
 	if m.modal.open {
 		footer = hints(m.modalHints())
 	}
@@ -428,6 +489,16 @@ func (m Model) updateAgentList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.modal = modalState{open: true, kind: modalStartAgent, title: "start an agent", drops: []drop{{name: "agent", choices: choices, searchable: true}}}
 		return m, m.modal.setFocus(0)
+	case is(key, k.AgentPrompt):
+		if len(m.agentManager.panes) == 0 {
+			m.warning = "select an active agent first"
+			return m, nil
+		}
+		pane := m.agentManager.panes[m.agentManager.selected]
+		cmd := m.openModal(modalAgentPrompt, review.PullRequest{})
+		m.modal.panes = []review.AgentPane{pane}
+		m.modal.title = "prompt · " + ansi.Strip(pane.Name)
+		return m, cmd
 	case is(key, k.AgentReview):
 		if len(m.agentManager.panes) == 0 {
 			m.warning = "select an active agent first"
@@ -446,18 +517,12 @@ func (m Model) updateAgentList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			model, err := open(ctx, dir, base)
 			return agentReviewMsg{model: model, pane: pane, generation: generation, err: err}
 		}
-	case is(key, k.AgentPrompt), is(key, k.Open), is(key, k.AgentInterrupt):
+	case is(key, k.Open), is(key, k.AgentInterrupt):
 		if len(m.agentManager.panes) == 0 {
 			m.warning = "select an active agent first"
 			return m, nil
 		}
 		pane := m.agentManager.panes[m.agentManager.selected]
-		if is(key, k.AgentPrompt) {
-			cmd := m.openModal(modalAgentPrompt, review.PullRequest{})
-			m.modal.panes = []review.AgentPane{pane}
-			m.modal.title = "prompt · " + ansi.Strip(pane.Name)
-			return m, cmd
-		}
 		svc := m.svc
 		interrupt := is(key, k.AgentInterrupt)
 		return m, func() tea.Msg {

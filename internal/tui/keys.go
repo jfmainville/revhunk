@@ -59,6 +59,7 @@ type keyMap struct {
 	PullRequestTab key.Binding
 	AgentStart     key.Binding
 	AgentPrompt    key.Binding
+	PromptAnyAgent key.Binding
 	AgentReview    key.Binding
 	AgentInterrupt key.Binding
 	NextFilter     key.Binding
@@ -175,6 +176,7 @@ func defaultKeys(leader string) keyMap {
 		PullRequestTab: bind("3"),
 		AgentStart:     bind("N"),
 		AgentPrompt:    bind("p"),
+		PromptAnyAgent: bind("P"),
 		AgentReview:    bind("r"),
 		AgentInterrupt: bind("ctrl+x"),
 		NextFilter:     bind("s"),
@@ -421,6 +423,7 @@ func (k keyMap) helpSections() []helpSection {
 		{"agents", []hint{
 			{desc: "start an agent in the selected worktree", keys: []key.Binding{k.AgentStart}},
 			{desc: "send a prompt to the selected agent", keys: []key.Binding{k.AgentPrompt}},
+			{desc: "send a prompt to any active agent, from every tab", keys: []key.Binding{k.PromptAnyAgent}},
 			{desc: "focus the selected agent's pane", keys: []key.Binding{k.Open}},
 			{desc: "interrupt the selected agent", keys: []key.Binding{k.AgentInterrupt}},
 			{desc: "review the selected agent's worktree", keys: []key.Binding{k.AgentReview}},
@@ -454,6 +457,7 @@ func (k keyMap) helpSections() []helpSection {
 			{desc: "cancel", keys: []key.Binding{k.Cancel}},
 		}},
 		{"anywhere", []hint{
+			{desc: "send a prompt to an active agent", keys: []key.Binding{k.PromptAnyAgent}},
 			{desc: "open the Agents tab", keys: []key.Binding{k.AgentsTab}},
 			{desc: "open the Review tab", keys: []key.Binding{k.ReviewTab}},
 			{desc: "open the Pull Request tab", keys: []key.Binding{k.PullRequestTab}},
@@ -500,6 +504,7 @@ func (k keyMap) rangeHints() []hint {
 
 func (k keyMap) listHints() []hint {
 	return []hint{
+		{desc: "prompt any agent", keys: []key.Binding{k.PromptAnyAgent}},
 		{desc: "move", keys: []key.Binding{k.Down, k.Up}},
 		{desc: "go to", keys: []key.Binding{k.Open}},
 		{desc: "delete", keys: []key.Binding{k.Delete}},
@@ -512,6 +517,7 @@ func (k keyMap) listHints() []hint {
 
 func (k keyMap) mainHints() []hint {
 	return []hint{
+		{desc: "prompt any agent", keys: []key.Binding{k.PromptAnyAgent}},
 		{desc: "comment", keys: []key.Binding{k.Comment}},
 		{desc: "range", keys: []key.Binding{k.Select}},
 		{desc: "comments", keys: []key.Binding{k.Comments}},
@@ -523,6 +529,7 @@ func (k keyMap) mainHints() []hint {
 
 func (k keyMap) pullsHints() []hint {
 	return []hint{
+		{desc: "prompt any agent", keys: []key.Binding{k.PromptAnyAgent}},
 		{desc: "move", keys: []key.Binding{k.Down, k.Up}},
 		{desc: "details", keys: []key.Binding{k.Open}},
 		{desc: "actions", keys: []key.Binding{k.Actions}},
@@ -538,6 +545,7 @@ func (k keyMap) pullsHints() []hint {
 
 func (k keyMap) detailsHints() []hint {
 	return []hint{
+		{desc: "prompt any agent", keys: []key.Binding{k.PromptAnyAgent}},
 		{desc: "next tab", keys: []key.Binding{k.NextFocus}},
 		{desc: "move", keys: []key.Binding{k.Down, k.Up}},
 		{desc: "actions", keys: []key.Binding{k.Actions}},

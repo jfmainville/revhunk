@@ -154,7 +154,7 @@ func TestAgentDashboardUpdatesStatusBadge(t *testing.T) {
 }
 
 func TestAgentDashboardSelectsPromptsAndFocuses(t *testing.T) {
-	a := &dashboardAgent{}
+	a := &dashboardAgent{fakeAgent: fakeAgent{panes: []review.AgentPane{{ID: "one", Name: "Claude Code", State: "working", Directory: "/repo"}, {ID: "two", Name: "Codex", State: "done", Directory: "/repo/sub", Model: "o5"}}}}
 	m := New(review.NewService(sample, &fakeStore{}, a, "feature"), "/repo", "main").WithAgentsTab()
 	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
 	m = update(t, m, agentListMsg{panes: []review.AgentPane{{ID: "one", Name: "Claude Code", State: "working", Directory: "/repo"}, {ID: "two", Name: "Codex", State: "done", Directory: "/repo/sub", Model: "o5"}}})
@@ -173,8 +173,8 @@ func TestAgentDashboardSelectsPromptsAndFocuses(t *testing.T) {
 		t.Fatalf("interrupted %+v", a.interrupted)
 	}
 	m, _ = press(t, m, "p")
-	if !m.modal.open || !strings.Contains(screen(m), "prompt · Codex") {
-		t.Fatal("prompt editor not shown")
+	if !m.modal.open || m.modal.title != "prompt · Codex" || len(m.modal.drops) != 0 {
+		t.Fatal("prompt editor did not open for the selected agent")
 	}
 	m = typeText(t, m, "hello agent")
 	m, cmd = press(t, m, "ctrl+s")
@@ -219,8 +219,81 @@ func TestAgentDashboardPreservesSelectionAcrossSessions(t *testing.T) {
 	}
 }
 
+func TestPromptAgentModalOpensFromEverySection(t *testing.T) {
+	for _, tab := range []int{tabReview, tabAgents, tabPullRequest} {
+		t.Run(fmt.Sprint(tab), func(t *testing.T) {
+			agent := &fakeAgent{panes: []review.AgentPane{{ID: "one", Name: "Claude Code"}}}
+			m := New(review.NewService(sample, &fakeStore{}, agent, "feature"), "/repo", "main")
+			m.tab = tab
+			if tab == tabAgents {
+				m.agentManager.panes = agent.panes
+			}
+			m, cmd := press(t, m, "P")
+			if cmd != nil {
+				m = run(t, m, cmd)
+			}
+			if !m.modal.open || len(m.modal.panes) != 1 || m.modal.title != "send a prompt" {
+				t.Fatalf("prompt modal not open from section %d: %+v", tab, m.modal)
+			}
+			m = typeText(t, m, "prompt from this section")
+			m, cmd = press(t, m, "ctrl+s")
+			m = run(t, m, cmd)
+			if len(agent.prompts) != 1 || agent.prompts[0] != "prompt from this section" || agent.sent[0].ID != "one" {
+				t.Fatalf("prompt = %q, sent = %+v", agent.prompts, agent.sent)
+			}
+		})
+	}
+}
+
+func TestPromptModalDoesNotSendToAnAgentThatClosed(t *testing.T) {
+	agent := &fakeAgent{}
+	m := New(review.NewService(sample, &fakeStore{}, agent, "feature"), "/repo", "main")
+	m.width, m.height = 100, 30
+	m.openAgentPrompt([]review.AgentPane{{ID: "closed", Name: "Codex"}})
+	m.modal.area.SetValue("do the work")
+	m, cmd := press(t, m, "ctrl+s")
+	m = run(t, m, cmd)
+	if m.modal.open || m.warning != "no agent is open in this session anymore, nothing was sent" || len(agent.prompts) != 0 {
+		t.Fatalf("closed agent state = modal %t, warning %q, prompts %q", m.modal.open, m.warning, agent.prompts)
+	}
+}
+
+func TestPromptModalValidatesAgentFilterAndPrompt(t *testing.T) {
+	m := New(review.NewService(sample, &fakeStore{}, &fakeAgent{}, "feature"), "/repo", "main")
+	m.width, m.height = 100, 30
+	m.openAgentPrompt([]review.AgentPane{{ID: "one", Name: "Claude Code", State: "idle"}})
+	m.modal.area.SetValue("  \n ")
+	updated, _ := m.saveModal()
+	m = updated.(Model)
+	if m.modal.warning != "write a prompt before sending" {
+		t.Fatalf("empty prompt warning = %q", m.modal.warning)
+	}
+	m.modal.area.SetValue("do the work")
+	m.modal.drops[0].query = "missing"
+	updated, _ = m.saveModal()
+	m = updated.(Model)
+	if m.modal.warning != "no agents match, clear the filter to pick one" {
+		t.Fatalf("empty agent filter warning = %q", m.modal.warning)
+	}
+}
+
+func TestPromptAgentModalReportsMissingAgentsAndListErrors(t *testing.T) {
+	m := New(review.NewService(sample, &fakeStore{}, &fakeAgent{}, "feature"), "/repo", "main")
+	updated, _ := m.Update(agentPromptPanesMsg{})
+	m = updated.(Model)
+	if m.modal.open || m.warning != "no agent is open in this session, start one with N in the Agents tab" {
+		t.Fatalf("empty agents state = modal %+v, warning %q", m.modal, m.warning)
+	}
+
+	updated, _ = m.Update(agentPromptPanesMsg{err: errors.New("offline")})
+	m = updated.(Model)
+	if m.modal.open || m.err == nil || m.warning != "couldn't list active agents" {
+		t.Fatalf("agent listing error = modal %+v, err %v, warning %q", m.modal, m.err, m.warning)
+	}
+}
+
 func TestAgentDashboardPreservesSelectionAndFailedPrompt(t *testing.T) {
-	a := &dashboardAgent{fakeAgent: fakeAgent{err: errors.New("blocked")}}
+	a := &dashboardAgent{fakeAgent: fakeAgent{panes: []review.AgentPane{{ID: "one"}, {ID: "two", Name: "Codex"}}, err: errors.New("blocked")}}
 	m := New(review.NewService(sample, &fakeStore{}, a, "feature"), "/repo", "main").WithAgentsTab()
 	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
 	m = update(t, m, agentListMsg{panes: []review.AgentPane{{ID: "one"}, {ID: "two", Name: "Codex"}}})
