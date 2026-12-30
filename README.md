@@ -63,11 +63,6 @@ Customize Revhunk in `~/.config/revhunk/config.toml`, or `$XDG_CONFIG_HOME/revhu
 - GitHub CLI for pull request features: `gh auth login`
 - Herdr, TUIOS, tmux, or Rex with a supported coding agent to send comments to agent panes
 
-## Supported systems
-
-- macOS on amd64 and arm64
-- Linux on amd64 and arm64
-
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, development commands, conventions, and the issue and pull request workflow.
