@@ -1167,6 +1167,9 @@ func (m Model) dropdownList() string {
 	visible := matches[top:min(top+dropdownRows, len(matches))]
 	if len(visible) == 0 {
 		message := "no branches match"
+		if d.kind == modalAgentPrompt {
+			message = "no agents match"
+		}
 		items = append(items, dimStyle.Render(fmt.Sprintf("%-*s", width, ansi.Truncate(message, width, "…"))))
 	}
 	for _, index := range visible {
@@ -1192,7 +1195,11 @@ func (m Model) modalHints() []hint {
 	}
 	hints := m.keys.modalHints(m.modal.parts() > 1, len(m.modal.drops) > 0, m.modal.mode())
 	if m.modal.expanded && m.modal.onChoices() && m.modal.drops[m.modal.focus].searchable {
-		hints = append(hints, hint{desc: "filter branches", keys: []key.Binding{m.keys.Search}})
+		desc := "filter branches"
+		if m.modal.kind == modalAgentPrompt {
+			desc = "filter agents"
+		}
+		hints = append(hints, hint{desc: desc, keys: []key.Binding{m.keys.Search}})
 		if m.modal.drops[m.modal.focus].filtering {
 			hints = append(hints, hint{desc: "delete filter character", keys: []key.Binding{m.keys.DeleteChar}})
 		}
@@ -1496,6 +1503,14 @@ func (m Model) saveModal() (tea.Model, tea.Cmd) {
 	body := strings.TrimSpace(d.area.Value())
 	if d.hasArea && body == "" && !d.titled && d.kind != modalSubmit && d.kind != modalClose {
 		m.warning = "write something before saving"
+		if d.kind == modalAgentPrompt {
+			m.modal.warning = "write a prompt before sending"
+			m.warning = ""
+		}
+		return m, nil
+	}
+	if d.kind == modalAgentPrompt && len(d.drops) > 0 && len(d.drops[0].matches()) == 0 {
+		m.modal.warning = "no agents match, clear the filter to pick one"
 		return m, nil
 	}
 	pr := d.pr
@@ -1522,14 +1537,46 @@ func (m Model) saveModal() (tea.Model, tea.Cmd) {
 			return agentStartedMsg{pane: pane, err: err}
 		}
 	case modalAgentPrompt:
-		pane, svc := d.panes[0], m.svc
+		if len(d.panes) == 0 {
+			m.modal.warning = "select an active agent"
+			return m, nil
+		}
+		selected := 0
+		if len(d.drops) > 0 {
+			selected = d.drops[0].choice
+		}
+		if selected >= len(d.panes) {
+			m.modal.warning = "select an active agent"
+			return m, nil
+		}
+		pane, panes, svc := d.panes[selected], slices.Clone(d.panes), m.svc
+		displayName := pane.Name
+		if displayName == "" {
+			displayName = pane.ID
+		}
 		m.modal = modalState{}
-		m.notice = "sending prompt…"
+		m.notice = "sending prompt to " + displayName
 		return m, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			name, err := svc.PromptAgent(ctx, pane, body)
-			return agentPromptMsg{pane: pane, text: body, name: name, err: err}
+			current, err := svc.AgentPanes(ctx)
+			if err != nil {
+				return agentPromptMsg{pane: pane, panes: panes, text: body, err: fmt.Errorf("list active agents: %w", err)}
+			}
+			active := slices.IndexFunc(current, func(candidate review.AgentPane) bool {
+				return candidate.ID == pane.ID && candidate.Session == pane.Session
+			})
+			if active < 0 {
+				return agentPromptMsg{pane: pane, panes: current, text: body, missing: true}
+			}
+			name, err := svc.PromptAgent(ctx, current[active], body)
+			if err != nil {
+				err = fmt.Errorf("send to %s: %w", displayName, err)
+			}
+			if name == "" {
+				name = displayName
+			}
+			return agentPromptMsg{pane: current[active], panes: current, text: body, name: name, err: err}
 		}
 	case modalCreate:
 		title, description := strings.TrimSpace(d.headline.Value()), body

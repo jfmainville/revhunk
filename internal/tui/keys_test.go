@@ -33,6 +33,9 @@ func TestOverrideReplacesKeysAndDisablesOnEmptyList(t *testing.T) {
 
 func TestOverrideSupportsLegacyTabAndAgentKeys(t *testing.T) {
 	k := defaultKeys("space")
+	if !is("P", k.PromptAnyAgent) || !is("p", k.AgentPrompt) {
+		t.Fatalf("prompt bindings = global %v, selected %v", k.PromptAnyAgent.Keys(), k.AgentPrompt.Keys())
+	}
 	if err := k.override(map[string][]string{
 		"sessions-tab":  {"A1"},
 		"agent-tab":     {"R"},

@@ -2926,7 +2926,7 @@ func TestCtrlWDeletesAWordWhileTyping(t *testing.T) {
 
 func TestAgentFooterShowsOnlyTheEssentialKeys(t *testing.T) {
 	m, _ := loaded(t)
-	if got := ansi.Strip(m.footer()); got != "c comment  v range  t comments  S send  / search  ? help" {
+	if got := ansi.Strip(m.footer()); got != "P prompt any agent  c comment  v range  t comments  S send  / search  ? help" {
 		t.Fatalf("footer = %q", got)
 	}
 }

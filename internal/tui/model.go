@@ -497,19 +497,51 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case agentKindsMsg:
 		m.applyAgentKinds(msg)
 		return m, nil
+	case agentPromptPanesMsg:
+		if msg.err != nil {
+			m.err = fmt.Errorf("list active agents: %w", msg.err)
+			m.warning = "couldn't list active agents"
+			return m, nil
+		}
+		return m, m.openAgentPrompt(msg.panes)
 	case agentListMsg:
 		m.applyAgentList(msg)
 		return m, nil
 	case agentPromptMsg:
 		m.err, m.notice = msg.err, ""
+		if msg.missing {
+			if len(msg.panes) == 0 {
+				m.modal = modalState{}
+				m.warning = "no agent is open in this session anymore, nothing was sent"
+				return m, nil
+			}
+			cmd := m.openAgentPrompt(msg.panes)
+			m.modal.drops[0].choice = 0
+			m.modal.setFocus(0)
+			m.modal.area.SetValue(msg.text)
+			name := msg.pane.Name
+			if name == "" {
+				name = msg.pane.ID
+			}
+			m.modal.warning = name + " is no longer open, pick another agent"
+			return m, cmd
+		}
 		if msg.err == nil {
-			m.notice = "sent prompt to " + msg.name
+			m.notice = "✓ sent prompt to " + msg.name
+			if m.tab == tabAgents {
+				return m, m.refreshAgents()
+			}
 			return m, nil
 		}
-		if !m.modal.open && m.tab == tabAgents {
-			cmd := m.openModal(modalAgentPrompt, review.PullRequest{})
-			m.modal.panes = []review.AgentPane{msg.pane}
-			m.modal.title = "prompt · " + msg.pane.Name
+		if !m.modal.open {
+			panes := msg.panes
+			if len(panes) == 0 {
+				panes = []review.AgentPane{msg.pane}
+			}
+			cmd := m.openAgentPrompt(panes)
+			m.modal.drops[0].choice = max(slices.IndexFunc(panes, func(pane review.AgentPane) bool {
+				return pane.ID == msg.pane.ID && pane.Session == msg.pane.Session
+			}), 0)
 			m.modal.area.SetValue(msg.text)
 			m.modal.warning = msg.err.Error()
 			return m, cmd
@@ -669,6 +701,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case is(key, m.keys.PullRequestTab):
 				return m, m.showPulls()
 			}
+		}
+		if !m.help && m.prefix == "" && (d == nil || m.tab != tabPullRequest || (!d.typing() && !d.help && d.prefix == "")) && is(key, m.keys.PromptAnyAgent) {
+			if m.tab == tabAgents && len(m.agentManager.panes) > 0 {
+				return m, m.openAgentPrompt(m.agentManager.panes)
+			}
+			return m, m.promptAgentPanes()
 		}
 		if m.tab == tabPullRequest && m.pr.Number == 0 {
 			return m.updatePullsKey(msg)
