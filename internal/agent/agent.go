@@ -25,6 +25,8 @@ func NewWithPlacement(dir, placement string) review.Agent {
 		return Agent{Dir: dir, Placement: placement}
 	case os.Getenv("TMUX_PANE") != "":
 		return Tmux{Dir: dir, Placement: placement}
+	case os.Getenv("REX_BLOCK") != "" || os.Getenv("TERM_PROGRAM") == "rex":
+		return Rex{Dir: dir, Placement: placement}
 	default:
 		return noMultiplexer{}
 	}
@@ -32,7 +34,7 @@ func NewWithPlacement(dir, placement string) review.Agent {
 
 type noMultiplexer struct{}
 
-var errNoMultiplexer = errors.New("no multiplexer found, run Revhunk inside herdr, tuios, or tmux")
+var errNoMultiplexer = errors.New("no multiplexer found, run Revhunk inside herdr, tuios, tmux, or rex")
 
 func (noMultiplexer) Panes(context.Context) ([]review.AgentPane, error) {
 	return nil, errNoMultiplexer
