@@ -26,10 +26,20 @@ func (r Rex) Prompt(ctx context.Context, pane review.AgentPane, text string) (st
 		started, err := r.Start(ctx, review.AgentKind{ID: "claude", Name: "Claude Code"}, r.Dir, text)
 		return started.Name, err
 	}
-	if _, err := rexRun(ctx, "send", "-b", pane.ID, text); err != nil {
+	args := []string{"send", "-b", pane.ID}
+	if pane.Session != "" {
+		args = append(args, "-s", pane.Session)
+	}
+	args = append(args, text)
+	if _, err := rexRun(ctx, args...); err != nil {
 		return pane.Name, err
 	}
-	if _, err := rexRun(ctx, "send-key", "-b", pane.ID, "enter"); err != nil {
+	args = []string{"send-key", "-b", pane.ID}
+	if pane.Session != "" {
+		args = append(args, "-s", pane.Session)
+	}
+	args = append(args, "enter")
+	if _, err := rexRun(ctx, args...); err != nil {
 		return pane.Name, err
 	}
 	return pane.Name, nil
@@ -47,10 +57,7 @@ func (r Rex) Start(ctx context.Context, kind review.AgentKind, dir, text string)
 			direction = "below"
 		}
 		switch direction {
-		case "above":
-			direction = "above"
-		case "right", "left":
-			direction = "right"
+		case "above", "right", "left":
 		default:
 			direction = "below"
 		}
@@ -79,12 +86,21 @@ func (r Rex) Start(ctx context.Context, kind review.AgentKind, dir, text string)
 }
 
 func (Rex) Interrupt(ctx context.Context, pane review.AgentPane) error {
-	_, err := rexRun(ctx, "send-key", "-b", pane.ID, "ctrl+c")
+	args := []string{"send-key", "-b", pane.ID}
+	if pane.Session != "" {
+		args = append(args, "-s", pane.Session)
+	}
+	args = append(args, "ctrl+c")
+	_, err := rexRun(ctx, args...)
 	return err
 }
 
 func (Rex) Focus(ctx context.Context, pane review.AgentPane) error {
-	_, err := rexRun(ctx, "focus", pane.ID)
+	args := []string{"focus", pane.ID}
+	if pane.Session != "" {
+		args = append(args, "-s", pane.Session)
+	}
+	_, err := rexRun(ctx, args...)
 	return err
 }
 
@@ -150,7 +166,7 @@ func (r Rex) Panes(ctx context.Context) ([]review.AgentPane, error) {
 			}
 			tree, inTree := inWorktrees(fg.Cwd, dirs)
 			if inTree && block.ID != os.Getenv("REX_BLOCK") {
-				panes = append(panes, review.AgentPane{ID: block.ID, Name: name, Directory: fg.Cwd, Worktree: tree.dir, Branch: tree.branch, Title: block.Label, State: rexBlockState(ctx, session.ID, block.ID), Session: session.Label})
+				panes = append(panes, review.AgentPane{ID: block.ID, Name: name, Directory: fg.Cwd, Worktree: tree.dir, Branch: tree.branch, Title: block.Label, State: rexBlockState(ctx, session.ID, block.ID), Session: session.ID})
 			}
 		}
 	}

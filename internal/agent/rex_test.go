@@ -44,6 +44,7 @@ func TestRexStartPlacement(t *testing.T) {
 		"below": {placement: "below", command: "split --json --focus=false --shell=none --split below"},
 		"above": {placement: "above", command: "split --json --focus=false --shell=none --split above"},
 		"right": {placement: "right", command: "split --json --focus=false --shell=none --split right"},
+		"left":  {placement: "left", command: "split --json --focus=false --shell=none --split left"},
 		"tab":   {placement: "tab", command: "run --json --focus=false --shell=none"},
 	}
 	for name, tc := range cases {
@@ -66,7 +67,7 @@ func TestRexStartPlacement(t *testing.T) {
 func TestRexInterruptAndFocus(t *testing.T) {
 	log := fakeRex(t, "")
 	r := Rex{}
-	pane := review.AgentPane{ID: "block:1"}
+	pane := review.AgentPane{ID: "block:1", Session: "session:1"}
 	if err := r.Interrupt(context.Background(), pane); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestRexInterruptAndFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(calls(t, log), "\n")
-	for _, want := range []string{"send-key -b block:1 ctrl+c", "focus block:1"} {
+	for _, want := range []string{"send-key -b block:1 -s session:1 ctrl+c", "focus block:1 -s session:1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("calls missing %q in %q", want, got)
 		}
@@ -102,7 +103,7 @@ fi`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []review.AgentPane{{ID: "block:1", Name: "opencode", Directory: "/repo/sub", Worktree: "/repo", Session: "work", Title: "worker", State: "working"}}
+	want := []review.AgentPane{{ID: "block:1", Name: "opencode", Directory: "/repo/sub", Worktree: "/repo", Session: "session:1", Title: "worker", State: "working"}}
 	if len(panes) != 1 || panes[0] != want[0] {
 		t.Fatalf("Panes() = %#v, want %#v", panes, want)
 	}
