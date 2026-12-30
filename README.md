@@ -3,9 +3,12 @@
 Revhunk is a terminal app for reviewing code changes and pull requests. It keeps diffs, inline comments, coding agents, and GitHub pull requests together in one focused interface.
 
 <p align="center">
-  <img src="docs/images/agents.png" alt="Revhunk agents view" width="32%" />
-  <img src="docs/images/review.png" alt="Revhunk code review view" width="32%" />
-  <img src="docs/images/pull-requests.png" alt="Revhunk pull request view" width="32%" />
+  <img src="docs/images/agents.png" alt="Revhunk agents view" width="48%" />
+  <img src="docs/images/review.png" alt="Revhunk code review view" width="48%" />
+</p>
+<p align="center">
+  <img src="docs/images/pull-requests.png" alt="Revhunk pull request view" width="48%" />
+  <img src="docs/images/readme-review.png" alt="Revhunk reviewing README changes with an inline comment" width="48%" />
 </p>
 
 ## Install
@@ -34,6 +37,8 @@ mkdir -p ~/.local/bin
 tar -C ~/.local/bin -xzf revhunk_<version>_<os>_<arch>.tar.gz
 ```
 
+After extracting an archive, ensure `~/.local/bin` is in your `PATH`, or run `~/.local/bin/revhunk` directly.
+
 ### Build from source
 
 Requires Go 1.26 or later:
@@ -45,11 +50,11 @@ go build -o bin/revhunk ./cmd/revhunk
 
 ## Commands
 
-| Command              | Purpose                           |
-| -------------------- | --------------------------------- |
-| `revhunk`            | Open Revhunk in the current repo. |
-| `revhunk -base main` | Compare against `main`.           |
-| `revhunk upgrade`    | Install the latest release.       |
+| Command              | Purpose                                                            |
+| -------------------- | ------------------------------------------------------------------ |
+| `revhunk`            | Open Revhunk in the current repo.                                  |
+| `revhunk -base main` | Compare against `main`.                                            |
+| `revhunk upgrade`    | Update the binary; `.deb` installs print an `apt install` command. |
 
 ## Configuration
 
