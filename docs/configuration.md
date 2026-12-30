@@ -127,6 +127,7 @@ Each row is one setting. `Keybinding` is the field name in `keyMap` in `internal
 | `leader`                 | -                 | `space`                      | Key that starts leader sequences, the same as `-leader`.                                                             |
 | `theme`                  | -                 | `catppuccin`                 | Color theme, one of the names in [Themes](#themes).                                                                  |
 | `agent`                  | -                 | Unset, so ask when needed    | Agent that receives sent comments. See [Default agent](#default-agent).                                              |
+| `agent-placement`        | -                 | `below`                      | Where newly started agents open: `below`, `above`, `left`, `right`, or `tab`.                                        |
 | `keys.quit`              | `Quit`            | `q`                          | Quit Revhunk.                                                                                                        |
 | `keys.force-quit`        | `ForceQuit`       | `ctrl+c`                     | Quit Revhunk immediately.                                                                                            |
 | `keys.help`              | `Help`            | `?`                          | Show the help screen.                                                                                                |
@@ -241,7 +242,7 @@ Each row is one setting. `Keybinding` is the field name in `keyMap` in `internal
 
 ## Default agent
 
-Revhunk lists the agents open in the repository in the current herdr or tuios session when you send comments.
+Revhunk lists supported agents in the repository and its linked worktrees through the active TUIOS, Herdr, tmux, or Rex backend. Rex discovers matching agent panes across its sessions.
 
 - With `agent` set, comments go to the first open agent of that name, matched without case. When none is open, Revhunk sends nothing and says so, and asks for another agent when others are open.
 - Without `agent`, one open agent receives the comments directly, and with none open Revhunk starts a new Claude Code pane. Several open agents bring up a picker.
