@@ -17,16 +17,8 @@ type Rex struct {
 	Placement string
 }
 
-var rexNames = map[string]string{
-	"aider": "Aider", "amp": "Amp", "antigravity": "Antigravity", "claude": "Claude Code", "claude-code": "Claude Code",
-	"cline": "Cline", "codex": "Codex", "copilot": "Copilot", "crush": "Crush", "cursor-agent": "Cursor",
-	"gemini": "Gemini", "gemini-cli": "Gemini", "goose": "Goose", "grok": "Grok", "hermes": "Hermes",
-	"kilo": "Kilo", "kimi": "Kimi", "kiro": "Kiro", "letta": "Letta", "maki": "Maki", "omp": "omp",
-	"opencode": "opencode", "pi": "pi", "qoder": "Qoder", "qwen": "Qwen",
-}
-
 func (Rex) Available(context.Context) ([]review.AgentKind, error) {
-	return installed(rexNames), nil
+	return installed(names), nil
 }
 
 func (r Rex) Prompt(ctx context.Context, pane review.AgentPane, text string) (string, error) {
@@ -152,7 +144,7 @@ func (r Rex) Panes(ctx context.Context) ([]review.AgentPane, error) {
 			base = strings.TrimSpace(filepathBase(base))
 			base = strings.TrimSuffix(strings.ToLower(base), ".exe")
 			base = commandName(base)
-			name, ok := rexNames[base]
+			name, ok := names[base]
 			if !ok || fg.Cwd == "" {
 				continue
 			}
