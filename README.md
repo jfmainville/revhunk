@@ -59,7 +59,3 @@ revhunk upgrade
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, development commands, conventions, and the issue and pull request workflow.
-
-## Documentation
-
-Revhunk's full configuration and usage documentation will be available on the documentation site.
