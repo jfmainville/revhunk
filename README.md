@@ -2,6 +2,12 @@
 
 Revhunk is a terminal app for reviewing code changes and pull requests. It keeps diffs, inline comments, coding agents, and GitHub pull requests together in one focused interface.
 
+<p align="center">
+  <img src="docs/images/agents.png" alt="Revhunk agents view" width="32%" />
+  <img src="docs/images/review.png" alt="Revhunk code review view" width="32%" />
+  <img src="docs/images/pull-requests.png" alt="Revhunk pull request view" width="32%" />
+</p>
+
 ## Install
 
 Download a release from [GitHub Releases](https://github.com/jfmainville/revhunk/releases).
