@@ -51,6 +51,10 @@ go build -o bin/revhunk ./cmd/revhunk
 | `revhunk -base main` | Compare against `main`.           |
 | `revhunk upgrade`    | Install the latest release.       |
 
+## Configuration
+
+Customize Revhunk in `~/.config/revhunk/config.toml`, or `$XDG_CONFIG_HOME/revhunk/config.toml` when `XDG_CONFIG_HOME` is an absolute path. See the [configuration reference](docs/configuration.md).
+
 ## Prerequisites
 
 - Git
