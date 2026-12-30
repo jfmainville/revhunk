@@ -43,11 +43,13 @@ go build -o bin/revhunk ./cmd/revhunk
 ./bin/revhunk
 ```
 
-Upgrade an installed release with:
+## Commands
 
-```bash
-revhunk upgrade
-```
+| Command              | Purpose                           |
+| -------------------- | --------------------------------- |
+| `revhunk`            | Open Revhunk in the current repo. |
+| `revhunk -base main` | Compare against `main`.           |
+| `revhunk upgrade`    | Install the latest release.       |
 
 ## Prerequisites
 
