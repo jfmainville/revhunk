@@ -21,6 +21,8 @@ func fakeBinary(t *testing.T, name, body string) string {
 	}
 	t.Setenv("PATH", bin)
 	t.Setenv("HERDR_PANE_ID", "")
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("TERM_PROGRAM", "")
 	return log
 }
 
